@@ -1273,7 +1273,7 @@ static u8 Turn_Off(void)
 	static uint8_t saveflag = 0;
 	
 	//电压不满足要求：电压低于20V,且不是自动回充状态.(若是进入自动回充状态,则忽略电压)
-	if( robot.voltage < 20.0f && charger.AllowRecharge==0 ) temp = 1;
+	//if( robot.voltage < 20.0f && charger.AllowRecharge==0 ) temp = 1;  // BROKEN VOLTAGE SAMPLING (reads 0.02V): bypassed 2026-11-17, restore after board repair
 
 	//急停开关被按下
 	if( EN==0 ) temp = 1;
