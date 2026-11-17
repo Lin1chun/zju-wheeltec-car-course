@@ -53,3 +53,11 @@ keil mdk*/
 # Local FTP credentials (never commit)
 docs/reference/ftp.local.*
 *credentials*
+
+# WorkBuddy / local-only dirs
+.workbuddy/
+local/
+references/k210/vendor-examples/
+
+# Vendor bulk: K210 course package lives on disk only
+05-第三版-K210视觉/K210课程资料包/

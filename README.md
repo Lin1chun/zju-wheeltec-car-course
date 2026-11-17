@@ -1,224 +1,58 @@
-# 浙江大学《自动化实训1》课程资源库
+# 浙大自动化实训 · WHEELTEC 小车课程库
 
-WHEELTEC C10B / C50C 双控制板小车的课程工程、实验指导、串口协议与中期检查资料。
+> 目标：**打开这个文件夹就能找到上课要用的东西**。
+> 按课程时间线组织，一个阶段一个编号文件夹。
 
-> **状态说明（重要）**
->
-> - `firmware/original/` 是课程原始基线，实验步骤以原始工程和原始课件为准。
-> - `firmware/experimental/` 是在课程任务上做出的扩展实现，**2026 年中期检查版本已完成实车验收**。
-> - 最终验收参数和版本状态见 [中期检查记录](docs/06-midterm-3m-round-trip.md)。
+## 快速导航：我现在该打开哪个文件夹？
 
-> **稳定版本：`midterm-2026`**。完整实验代码保留在 `course/2026-midterm` 分支，并已合并到 `main`。
-
-## 1. 课程目标
-
-本课程围绕 WHEELTEC 麦克纳姆轮小车，完成从硬件、工具链、传感器、显示、串口通信到底盘运动控制的完整训练。
-
-## 2. 课程进度（按实际课次）
-
-| 课次 | 内容 | 对应文档 |
+| 课程阶段 | 时间 | 对应文件夹 |
 |---|---|---|
-| 1 | PPT 大课：第一讲 显示与执行（OLED、超声、蜂鸣器、舵机） | [课程进度](docs/00-lesson-map.md)、[OLED](docs/03-lab-oled-distance.md)、[舵机/超声](docs/04-lab-servo-ultrasonic.md) |
-| 2–3 | 小车组装 | [硬件与接线](docs/01-hardware-and-wiring.md) |
-| 4 | PPT 大课：第二讲 姿态感知（MPU6050/DMP） | [串口与姿态](docs/05-lab-serial-attitude.md) |
-| 5 | 电机控制实训 | [第五次课：电机控制](docs/11-motor-control-lab.md) |
-| 6 | PPT 大课：第三讲 串口通讯 | [串口协议](docs/07-serial-protocol.md) |
-| 7 | 综合实验：汉字距离 + 单超声扫描 + 姿态上报 | [第七次课综合任务](docs/12-lesson7-integration.md) |
-| 中期 | 3 m 直线、避障暂停、掉头、返回 | [中期检查](docs/06-midterm-3m-round-trip.md) |
+| 课程安排 / 大课课件 / 分组表 | 全程 | `01-课程安排与课件/` |
+| 硬件组装、接线、烧录测试程序 | 秋 2–3 周 | `02-组装与接线/` |
+| **第一版代码：电机运动控制**（五道题） | 秋 5–6 周 | `03-第一版-电机运动控制/` |
+| **第二版代码：传感器 + 串口 + 3 米往返**（中期验收 ✅） | 秋 7–8 周 / 冬 1 周 | `04-第二版-传感器与串口-中期已验收/` |
+| **第三版代码：K210 视觉巡线**（黑线 ✅ / 颜色 ⛔） | 冬 2 周 + | `05-第三版-K210视觉/` |
+| 硬件损坏记录与恢复路线（**当前卡点**） | — | `06-硬件损坏与恢复/` |
+| 结题验收 / 答辩 / 实验报告清单 | 冬 3–8 周 | `07-结题与答辩/` |
+| Keil / CanMV IDE / 驱动 / 蓝牙 APP / 清理指南 | 工具 | `08-软件与安装包/` |
 
-新板首轮上电、TYPE=1、电压 0.02 V、FlyMcu DTR/RTS 反相：[新板首轮检查](docs/15-new-board-checklist.md)。
+## 三版代码现状（2026-11-17）
 
-往届学生经验（主观，含吐槽与团队建议）：[往届经验与总结](docs/13-student-experience.md)。
+| 版本 | 任务 | 状态 | 位置 |
+|---|---|---|---|
+| 第一版 | 倒退 2m / 左移 1m / 斜 45° / 逆时针 90° / L 型轨迹 | 已做过，**未单独存档**，需在教师参考工程里改参数复现 | `03-第一版-电机运动控制/` |
+| 第二版 | 16×16 点阵距离 / 舵机超声避障 / 姿态串口上报 / 3 m 往返 | **全部完成，2026 中期检查实车验收通过** | `04-第二版-传感器与串口-中期已验收/` |
+| 第三版 | K210 黑线巡线 / 蓝色右转 / 绿色左转 | 黑线巡线已实现；颜色任务因 **C10B 过压损坏**被阻塞 | `05-第三版-K210视觉/` |
 
-核心任务原文：
+## 当前卡点（详见 06 文件夹）
 
-- 第一讲 p56 课后任务：只使用一个超声波的情况下如何实现更大范围的避障？
-- 第三讲 p165 课后任务：把 C10B 计算的姿态数据发给 C50C，并在 OLED 上显示。
-- 16×16 汉字距离是第七次课的课程布置；PPT 只写“汉字要自己取模/尝试中文”，没有逐字写出 16×16 和“距离0.05米”。
+C10B 曾误接高于工作电压的电源，C10B 与 C50C 均受损。
+现象：C50C OLED 显示电压 0.02 V，其余正常；因自检不过无法跑巡线程序。
 
-## 3. 硬件组成
+**下一步顺序：**
 
-| 部件 | 型号 | 作用 |
+1. 按 `06-硬件损坏与恢复/README.md` 排查/报修换板；
+2. 硬件恢复后完成 K210 蓝色右转 / 绿色左转（`05-第三版-K210视觉/`）；
+3. 冬 3–5 周选定场景做综合实验（`07-结题与答辩/`）；
+4. 冬 6 周结题验收 → 冬 7 周答辩 → 冬 8 周交报告 + 设备归还。
+
+## 仓库的另外两块（继承自原工程库，保留至今）
+
+| 目录 | 内容 | 说明 |
 |---|---|---|
-| 前控制板 C10B | STM32F103RCT6 | 超声测距、舵机、MPU6050、OLED、K210 视觉、向 C50C 上报 |
-| 底板控制板 C50C | STM32F407VET6 | 四轮运动控制、编码器、ICM20948、OLED、接收 C10B 数据 |
-| 电机驱动 | D50A ×2 | AB、CD 四路直流电机驱动 |
-| 电机/编码器 | MD36LP27-24V + GMR | 四轮闭环速度与里程 |
-| 超声 | HC-SR04 | 2 cm–400 cm，约 15° 波束 |
-| 舵机 | SG90 类 9 g 舵机 | 带动超声波扫描 |
-| 显示 | SSD1306 128×64 OLED | C10B / C50C 各一块 |
-| 电源 | 24 V 电池 + 24 V→12 V | 整车与 C10B 供电 |
+| `docs/` | 00~16 编号实验文档、接线、串口协议、排错、K210 实验准备 | **深入细节看这里**，比各编号文件夹里的复制版更全（含 `docs/reference/` 原始资料） |
+| `firmware/original/` | C10B / C50C 出厂原始工程 | **权威基线**，只读，不要改 |
+| `references/` | K210 课程脚本、野火 CanMV 例程、舵机原始例程 | 厂商参考 |
+| `scripts/` | 构建/检查辅助脚本 | 维护用 |
 
-完整接口和接线见 [硬件与接线](docs/01-hardware-and-wiring.md)。
+版本管理：`midterm-2026` 标签 = 中期验收版本；`fix/ultrasonic-response-stability` 分支 =
+避障响应优化（未实车验证，其 C10B 改进已包含在 `04/c10b-course-C10B端` 中）。
 
-## 3.1 原始资料权威来源
+## 其他说明
 
-课程资料由老师通过 FTP 发布：
-
-- 主机：`10.13.12.198`
-- 端口：`3301`
-- 用户名：`zdhsx1`
-- 密码：按老师通知/课程群获取，**不写入 Git**
-
-连接方法、FileZilla 设置和排错见 [课程 FTP 资料源](docs/reference/ftp.md)。本地 `E:\ZJU_Documents\Course\car` 是镜像；若与 FTP 不一致，以 FTP 为准。
-
-## 4. 仓库结构
-
-```text
-.
-├── README.md
-├── AGENTS.md                     # 后续维护者/智能体的工作约束
-├── CONTRIBUTING.md               # 学生与协作者提交规范
-├── NOTICE.md                     # 课程资料与第三方代码声明
-├── docs/
-│   ├── 00-course-overview.md     # 课程总览与学习路径
-│   ├── 00-lesson-map.md          # 七次课实际进度与资料页码
-│   ├── 00-course-package-inventory.md # 原始资料清单与取舍
-│   ├── 01-hardware-and-wiring.md
-│   ├── 02-toolchain-and-flashing.md
-│   ├── 03-lab-oled-distance.md
-│   ├── 04-lab-servo-ultrasonic.md
-│   ├── 05-lab-serial-attitude.md
-│   ├── 06-midterm-3m-round-trip.md
-│   ├── 07-serial-protocol.md
-│   ├── 08-troubleshooting.md
-│   ├── 09-car-type-and-new-hardware.md
-│   ├── 10-maintenance-and-roadmap.md
-│   ├── 11-motor-control-lab.md   # 第五次课
-│   ├── 12-lesson7-integration.md # 第七次课三项任务
-│   ├── 13-student-experience.md  # 往届经验（主观）
-│   └── reference/                # 课程原始 PDF/JPG/DOCX（内部使用）
-├── firmware/
-│   ├── original/
-│   │   ├── c10b/                 # 原始 C10B 参考工程（权威基线）
-│   │   └── c50c/                 # 原始 C50C 工程（权威基线）
-│   └── experimental/             # 2026 年中期检查已验证实验工程
-├── references/
-│   └── servo-example/            # 原始舵机参考例程的关键源码
-└── scripts/                      # 构建/检查辅助脚本
-```
-
-## 5. 快速开始
-
-### 4.1 软件环境
-
-- Keil MDK 5.41；
-- ARM Compiler 5（工程使用 `Use default compiler version 5`）；
-- `Keil.STM32F1xx_DFP` 与 `Keil.STM32F4xx_DFP`；
-- ST-LINK V2 驱动；
-- 板载 CH9102 USB 转串口驱动；
-- 可选：FlyMcu（USB 一键下载）、SSCOM（串口调试）。
-
-安装、下载与常见报错处理见 [工具链与烧录](docs/02-toolchain-and-flashing.md)。
-
-### 4.2 先编译原始工程
-
-| 板卡 | 工程 | Target |
-|---|---|---|
-| C10B | `firmware/original/c10b/MDK-ARM/C10B.uvprojx` | `C10B` |
-| C50C | `firmware/original/c50c/USER/WHEELTEC.uvprojx` | `Mec_Car` |
-
-步骤：
-
-1. Keil 打开 `.uvprojx`；
-2. 选择上表 Target；
-3. Rebuild，确认 `0 Error(s)`；
-4. ST-LINK 接 SWDIO / SWCLK / GND / 3V3；
-5. LOAD，复位运行。
-
-### 4.3 再按课程顺序做实验
-
-按实际课次：
-
-0. [完成检查清单](docs/CHECKLIST.md)
-1. [课程进度对照](docs/00-lesson-map.md)
-2. 第 1 课：[课程总览](docs/00-course-overview.md)、[OLED](docs/03-lab-oled-distance.md)、[舵机/超声](docs/04-lab-servo-ultrasonic.md)
-3. 第 2–3 课：[硬件与接线](docs/01-hardware-and-wiring.md)、[工具链与烧录](docs/02-toolchain-and-flashing.md)
-4. 第 4 课：[姿态与串口基础](docs/05-lab-serial-attitude.md)
-5. 第 5 课：[电机控制实训](docs/11-motor-control-lab.md)
-6. 第 6 课：[串口协议](docs/07-serial-protocol.md)
-7. 第 7 课：[综合任务](docs/12-lesson7-integration.md)
-8. 中期：[3 m 往返](docs/06-midterm-3m-round-trip.md)
-
-## 6. 原始基线 vs 实验实现
-
-### `firmware/original/`
-
-- 来自课程包原始工程，优先用于对照课件和恢复现场。
-- C10B：原始 OLED ASCII 显示、MPU6050 + DMP、20 Hz 12 字节上报。
-- C50C：原始多车型工程，支持 `Akm_Car`、`Diff_Car`、`Mec_Car`、`4WD_Car`、`Omni_Car`。
-- **不要直接修改该目录**；实验性改动放到 `firmware/experimental/` 或独立分支。
-
-### `firmware/experimental/`
-
-完整实验代码已合并到 `main`，并保留 `course/2026-midterm` 分支与 `midterm-2026`
-标签用于追溯验收版本：
-
-- C10B：16×16 汉字“距离/路程/均速”、舵机五扇区扫描、TIM7 独立 100 Hz 时基、23 字节上报帧；
-- C50C：23 字节协议解析、OLED 第 1/2/4 页、3 m 往返状态机、陀螺仪辅助 180° 掉头。
-
-当前状态：**2026 年中期检查版本已完成实车验收**。最终参数和验收范围见
-[中期检查记录](docs/06-midterm-3m-round-trip.md)。
-
-查看验收版本来源：
-
-```powershell
-git switch course/2026-midterm
-```
-
-## 7. 串口协议摘要
-
-原始 C10B 帧为 **12 字节**，实验帧扩展为 **23 字节**。两端必须使用同一版本，否则会出现“有字节但帧校验失败”或完全收不到数据。
-
-| 版本 | 长度 | 内容 |
-|---|---:|---|
-| 原始 | 12 | `CC DD`、K210 状态/坐标/面积、距离、温度、BCC |
-| 实验 | 23 | 原始字段 + 前向/扫描最小距离、Pitch/Roll/Yaw、舵机扇区、扫描掩码 |
-
-完整字段、BCC 与兼容性规则见 [串口协议](docs/07-serial-protocol.md)。
-
-## 8. 换车型/换硬件
-
-C50C 原始工程通过 Keil Target 选择底盘类型，通过板上电位器选择具体型号：
-
-- Target：`Mec_Car` / `4WD_Car` / `Akm_Car` / `Diff_Car` / `Omni_Car`；
-- 电位器：决定 `TYPE:` 编号和 `Robot_Init()` 参数；
-- 麦轮原始工程的型号 `switch` 被注释，实际固定为 SENIOR_MEC_BS + 100 mm 轮径，换麦轮型号时需要手动改参数。
-
-详见 [车型与换硬件](docs/09-car-type-and-new-hardware.md)。
-
-## 9. 验证状态
-
-| 项目 | 状态 |
-|---|---|
-| 原始工程 | 课程包基线，未在本仓库内重新编译 |
-| 实验 C10B | 编译通过；中期实车验收通过 |
-| 实验 C50C | 编译通过；中期实车验收通过 |
-| C10B→C50C 通信 | 23 字节协议已实车验证 |
-| MPU6050 姿态 | P/R/Y 已可通过 C50C OLED 查看 |
-| 3 m 中期任务 | 直线、遇障暂停/恢复、掉头、返回及 OLED 统计已完成实车验收 |
-
-**任何“完成”结论必须以实车测试记录为准，不以代码存在为准。**
-
-## 10. 后续维护
-
-- 中期检查后的更新：新建 `course/2026-midterm` 分支，保留原始基线；
-- 期末考试/大作业：新建 `course/2027-final` 分支；
-- 稳定版本打标签：`midterm-2026`、`final-2027`；
-- 仅通过 GitHub Releases 发布 `.hex`，不把构建产物提交到 Git；
-- 具体流程见 [维护与路线图](docs/10-maintenance-and-roadmap.md)。
-
-课程相关软件/驱动/Keil Pack 的安装位置与卸载方式见 [电脑清理指引](docs/14-pc-cleanup.md)。清理时不要删除原始资料和仓库 `.git`。
-
-## 11. 版权与使用范围
-
-仓库包含 WHEELTEC 课程原始工程与课程 PDF，仅供本项目组课程学习使用。原始资料版权归 WHEELTEC / 浙江大学课程组所有；未经授权不得公开转载或用于商业用途。详见 [NOTICE.md](NOTICE.md)。
-
-## 12. 原始资料索引
-
-- 完整资料清单与取舍：[课程原始资料清单](docs/00-course-package-inventory.md)
-- 传感器完整讲义：`docs/reference/sensors/传感器与串口通讯-完整版.pdf`
-- 传感器 PPT：`docs/reference/sensors/传感器大课ppt.pdf`
-- 机械安装与下载手册：`docs/reference/hardware/03 麦轮小车机械安装与下载程序手册20260918.pdf`
-- 电气连接图：`docs/reference/hardware/01 麦轮小车电气连接图20260918更新.jpg`
-- 舵机参考例程：`references/servo-example/`
+- 2026-11-17 仓库重构：按课程时间线整合为编号文件夹结构，原 `docs/`、`firmware/original/`
+  等工程资产原位保留，完整 Git 历史未动；
+- 桌面原始资料已全部收进本仓库，桌面那份以后可以清理（清理前先确认本仓库文件完整）；
+- 老师压缩包（.rar）保留原件的同时已解压出可用文件夹，直接用解压版即可；
+- 旧临时库 `E:\ZJU_Projects\Coding\wheeltec-course\` 已掏空（内容全部移入本仓库），
+  确认无误后可整个删除。
