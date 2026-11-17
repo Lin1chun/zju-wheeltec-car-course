@@ -30,12 +30,16 @@
 firmware/original/c10b      原始 C10B 参考工程
 firmware/original/c50c      原始 C50C 多车型工程
 firmware/experimental/      中期检查已验证的完整实验工程
+firmware/experimental/k210-traffic-turn/  K210 三板联调厂商参考工程（未验收）
 docs/                       课程步骤、接线、协议、排错、换硬件
 docs/00-lesson-map.md        七次课进度与 PDF 页码对照（权威）
+docs/16-k210-vision-lab.md   K210 视觉实验准备与验收检查
 docs/11-motor-control-lab.md 第五次课电机控制实训
 docs/12-lesson7-integration.md 第七次课三项任务
 docs/reference/             课程原始 PDF/JPG/DOCX（内部使用）
+references/k210/            K210 课程脚本与野火 CanMV 例程
 references/servo-example/   原始 PA8/TIM1 舵机例程关键源码
+local/                      本机安装包/镜像/模型/预编译文件（Git 忽略）
 scripts/                    构建/检查辅助脚本
 ```
 
@@ -158,6 +162,9 @@ scripts/                    构建/检查辅助脚本
 - C50C 以 `0.20 m/s`、`LineDiffParam=52`、`MID_TURN_MAX=0.50` 完成中期任务。
 
 后续修改仍须重新完成 AGENTS.md 第 7 节测试矩阵，不得把新改动自动视为已验证。
+
+2026-11-16 导入的 K210 课程资料和 C10B/C50C 交通灯测试工程仅为厂商参考，
+尚未完成本仓库的实车测试矩阵。K210 测试链路另见 `docs/16-k210-vision-lab.md`。
 
 ## 14. 参考
 

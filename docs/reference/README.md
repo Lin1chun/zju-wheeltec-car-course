@@ -28,6 +28,10 @@
 
 ## K210
 
-- `references/k210/linefollow_k210-串口注释版.py`
+- [K210 课程参考资料](k210/README.md)：2026-11-16 导入的课程指导书、野火手册、
+  硬件/芯片资料、镜像烧录说明和 Python 例程
+- `references/k210/linefollow_k210-串口注释版.py`：早期巡线参考
+- `references/k210/k210-traffic-turn/linefollow_colour_k210.py`：交通灯测试脚本
+- [K210 视觉实验准备](../16-k210-vision-lab.md)
 
 > 这些资料仅供本项目组课程学习使用，版权与使用限制见上级目录 `NOTICE.md`。

@@ -53,3 +53,10 @@ keil mdk*/
 # Local FTP credentials (never commit)
 docs/reference/ftp.local.*
 *credentials*
+
+# Local-only course tools, images, models and prebuilt firmware
+local/
+tmp/
+
+# K210 model binaries stay with the local tool package
+*.kmodel

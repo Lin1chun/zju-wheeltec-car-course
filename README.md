@@ -25,6 +25,7 @@ WHEELTEC C10B / C50C 双控制板小车的课程工程、实验指导、串口�
 | 6 | PPT 大课：第三讲 串口通讯 | [串口协议](docs/07-serial-protocol.md) |
 | 7 | 综合实验：汉字距离 + 单超声扫描 + 姿态上报 | [第七次课综合任务](docs/12-lesson7-integration.md) |
 | 中期 | 3 m 直线、避障暂停、掉头、返回 | [中期检查](docs/06-midterm-3m-round-trip.md) |
+| 后续 | K210 视觉：安装 CanMV、巡线、红绿蓝动作 | [K210 视觉实验](docs/16-k210-vision-lab.md) |
 
 新板首轮上电、TYPE=1、电压 0.02 V、FlyMcu DTR/RTS 反相：[新板首轮检查](docs/15-new-board-checklist.md)。
 
@@ -87,14 +88,18 @@ WHEELTEC C10B / C50C 双控制板小车的课程工程、实验指导、串口�
 │   ├── 11-motor-control-lab.md   # 第五次课
 │   ├── 12-lesson7-integration.md # 第七次课三项任务
 │   ├── 13-student-experience.md  # 往届经验（主观）
+│   ├── 16-k210-vision-lab.md     # K210 视觉实验准备
 │   └── reference/                # 课程原始 PDF/JPG/DOCX（内部使用）
 ├── firmware/
 │   ├── original/
 │   │   ├── c10b/                 # 原始 C10B 参考工程（权威基线）
 │   │   └── c50c/                 # 原始 C50C 工程（权威基线）
 │   └── experimental/             # 2026 年中期检查已验证实验工程
+│       └── k210-traffic-turn/     # K210 三板联调厂商参考工程（未验收）
 ├── references/
+│   ├── k210/                     # K210 课程脚本与厂商例程
 │   └── servo-example/            # 原始舵机参考例程的关键源码
+├── local/                        # 本机工具/镜像/模型（Git 忽略）
 └── scripts/                      # 构建/检查辅助脚本
 ```
 
@@ -139,6 +144,7 @@ WHEELTEC C10B / C50C 双控制板小车的课程工程、实验指导、串口�
 6. 第 6 课：[串口协议](docs/07-serial-protocol.md)
 7. 第 7 课：[综合任务](docs/12-lesson7-integration.md)
 8. 中期：[3 m 往返](docs/06-midterm-3m-round-trip.md)
+9. K210 视觉：[资料清单与预习步骤](docs/16-k210-vision-lab.md)
 
 ## 6. 原始基线 vs 实验实现
 
@@ -198,6 +204,7 @@ C50C 原始工程通过 Keil Target 选择底盘类型，通过板上电位器�
 | MPU6050 姿态 | P/R/Y 已可通过 C50C OLED 查看 |
 | 3 m 中期任务 | 直线、遇障暂停/恢复、掉头、返回及 OLED 统计已完成实车验收 |
 | 障碍响应优化（2026-11-09） | 主机侧算法测试通过；C10B/C50C Keil 编译通过；待 T2/T6/T7 实车复核 |
+| K210 视觉参考工程（2026-11-16 导入） | 源码/文档已归档；未重新编译，未做实车验收 |
 
 **任何“完成”结论必须以实车测试记录为准，不以代码存在为准。**
 

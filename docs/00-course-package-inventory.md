@@ -66,3 +66,19 @@
 ## 5. 版权
 
 原始工程与课程资料的版权归 WHEELTEC / 浙江大学课程组所有；本仓库保持私有，仅供课程学习与内部维护。详见 `NOTICE.md`。
+
+## 6. K210 资料补充（2026-11-16）
+
+老师本次发布的 `K210课程参考资料` 约 1.19 GB，已按以下方式归档：
+
+| 内容 | 仓库位置 | 是否纳入 Git |
+|---|---|---|
+| 课程指导书、最新版快速手册、硬件/芯片/烧录文档 | `docs/reference/k210/` | 是 |
+| 课程巡线脚本与 82 个厂商 Python 例程 | `references/k210/` | 是 |
+| C10B/C50C K210 交通灯测试工程源码 | `firmware/experimental/k210-traffic-turn/` | 是 |
+| CanMV IDE、CH341、K-Flash、SSCOM、镜像/SDK、AI 模型 | `local/k210/` | 否，本地工具区 |
+| 厂商历史快速手册、硬件 RAR、参考 hex/bin/axf | `local/k210/` | 否 |
+| `OBJ/`、`.o/.crf/.d/.axf`、`.uvguix`、`.vscode` 等生成文件 | 未复制 | 否 |
+
+完整操作说明见 `docs/16-k210-vision-lab.md`。其中 `*.kmodel` 仍是厂商模型，
+保留在例程目录中供本机运行，但通过 `.gitignore` 排除提交。
