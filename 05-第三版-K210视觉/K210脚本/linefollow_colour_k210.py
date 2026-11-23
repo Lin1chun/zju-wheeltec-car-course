@@ -184,34 +184,15 @@ COLOR_CONFIRM_FRAMES = 3
 
 
 # 定时器中断回调函数
+# 【2026-11-23 修复数据冻结】硬件定时器回调运行在中断上下文，原来在这里做
+# struct.pack 组包 + uart1.write，会每 50ms 分配一次内存。运行一段时间后
+# 堆碎片/中断内分配失败会让回调静默抛异常，串口发送停止，C10B 便一直保持
+# 最后一帧数据不动。现在中断里只置一个标志，组包与发送放到主循环执行。
+g_send_tick = 0
+
 def timer_callback(timer):
-    global g_follow_blob
-    global g_last_blob
-    global g_errortime
-    global g_pick_color
-
-    # 最大最小面积定义(通过实测获得)
-    min_area = 500
-    max_area = 2500
-
-    sendcx = 0
-    sendcy = 0
-    sendarea = 0
-    try:
-        # 将最大物体的中心坐标发送到stm32
-        if g_follow_blob!=None:
-            # 计算识别到的面积
-            sendarea = g_follow_blob.rect()[2]*g_follow_blob.rect()[3]
-            sendcx = g_follow_blob.cx()
-            sendcy = g_follow_blob.cy()
-        if g_follow_blob_three == None:
-            g_pick_color = 0
-
-        send_to_32 = update_sendpack1_data(sendcx,sendcy,sendarea,g_pick_color)
-        uart1.write(send_to_32)
-
-    except Exception as e:
-        print(e)
+    global g_send_tick
+    g_send_tick = 1
 
 
 # 创建一个定时器,period为定时时间,单位ms.
@@ -225,6 +206,26 @@ timer.start()
 while True:
     #用于计算帧率的函数，这里表示开始计时
     clock.tick()
+
+    # ① 串口发送：放在主循环上下文，与图像识别解耦。
+    # 即使下面的图像识别抛异常，链路也持续发帧，C10B 不会冻结。
+    if g_send_tick:
+        g_send_tick = 0
+        try:
+            sendcx = 0
+            sendcy = 0
+            sendarea = 0
+            if g_follow_blob is not None:
+                sendarea = g_follow_blob.rect()[2]*g_follow_blob.rect()[3]
+                sendcx = g_follow_blob.cx()
+                sendcy = g_follow_blob.cy()
+            if g_follow_blob_three is None:
+                g_pick_color = 0
+            uart1.write(update_sendpack1_data(sendcx, sendcy, sendarea, g_pick_color))
+        except Exception as e:
+            print('uart send error:', e)
+
+    # ② 图像识别与显示
     try:
         #从传感器捕获一张图像
         img = sensor.snapshot()

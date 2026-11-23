@@ -150,7 +150,7 @@ int main(void)
 		//串口3、串口5数据发送到串口1
 		if(k210_buffer_len > 0)
 		{
-			HAL_UART_Transmit(&huart1,(uint8_t*)&k210_buffer,k210_buffer_len,500);
+			HAL_UART_Transmit(&huart1, k210_buffer, k210_buffer_len, 500);
 			k210_buffer_len = 0;
 			delay_ms(80);
 		}
@@ -377,30 +377,48 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
 
 }
 
-//串口DMA中断,处理K210数据
+//串口DMA+IDLE中断,处理K210数据
+// 【2026-11-23 修复数据冻结】原来用带 static 计数的逐字节状态机解析：只要某次
+// DMA 回调收到的字节数不是整帧长度(半帧/两帧粘连/噪声), 状态机就永久错位,
+// 之后每帧 BCC 都算错, k210 结构体再也不更新 —— 表现为运行一段时间后
+// cx/size 冻结。改为在本次缓冲区内滑动找帧头、按定长校验，不保留跨次状态，
+// 任何一次错位都能在下一帧自动恢复。
 void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 {
-	if( huart == &huart3 && HAL_UART_STATE_READY == huart->RxState ) 
+	if( huart->Instance == USART3 )
 	{
-		uint8_t frame_ready = 0;
-		
-		//解析k210数据
-		for(uint8_t i=0;i<Size;i++)
+		const uint8_t frame_len = sizeof(K210_Recvmsg);   // 14 字节
+
+		if( Size >= frame_len )
 		{
-			frame_ready |= k210_data_callback(k210_buffer[i]);
+			// 一次回调可能含多帧或半帧，取最后一帧有效数据
+			for( uint16_t i = 0; i <= (uint16_t)(Size - frame_len); i++ )
+			{
+				uint8_t *f = &k210_buffer[i];
+				if( f[0] != K210_HEAD ) continue;
+				if( f[frame_len-1] != K210_END ) continue;
+				if( f[frame_len-2] != calculateBCC(f, frame_len-2) ) continue;
+
+				memcpy( &k210, f, frame_len );
+				k210_active_cnt = 0;
+				k210_active_flag = 1;
+			}
 		}
 
-		//只有完整且BCC正确的帧才能刷新在线状态，避免噪声长期占用控制权。
-		if(frame_ready)
-		{
-			k210_active_cnt=0;
-			k210_active_flag=1;
-		}
-		
-		k210_buffer_len = Size;
-		
-		//重新使能中断
-		HAL_UARTEx_ReceiveToIdle_DMA(&huart3,k210_buffer,30);
+		k210_buffer_len = (Size > 255) ? 255 : (uint8_t)Size;
+
+		// 无条件重新使能接收（不再检查 RxState，避免一次状态异常就永久停摆）
+		HAL_UARTEx_ReceiveToIdle_DMA(&huart3, k210_buffer, sizeof(k210_buffer));
+	}
+}
+
+//串口错误(ORE/帧错误/噪声)后 HAL 会停掉 DMA 接收，必须重新 arm，
+//否则 C10B 会一直保持最后一帧数据不动。
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+	if( huart->Instance == USART3 )
+	{
+		HAL_UARTEx_ReceiveToIdle_DMA(&huart3, k210_buffer, sizeof(k210_buffer));
 	}
 }
 
