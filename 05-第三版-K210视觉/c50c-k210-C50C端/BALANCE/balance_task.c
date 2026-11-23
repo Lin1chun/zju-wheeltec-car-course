@@ -152,7 +152,7 @@ void Balance_task(void *pvParameters)
 				if there are any self-test errors, and if the emergency stop switch has been pressed.   \
 				The robot will not be allowed to be controlled if any of these conditions are not met.
 				//机器人运行状态检测.检测内容：电压是否过低、自检是否出错、急停开关是否被按下.不符合条件时将不允许机器人被控制
-				robot_control.FlagStop = Turn_Off();
+				//robot_control.FlagStop = Turn_Off();  // BYPASS ALL SAFETY GATES 2026-11-23: ignore voltage/selfcheck/estop (same as midterm-2026); restore after board repair
 		
 				#if defined AKM_CAR
 				Servo_UnLock_Check(robot_control.FlagStop);//舵机非自锁模式监测

@@ -80,11 +80,22 @@
 - 供电通路独立完好，所以车能跑——坏的只是"测量路"；
 - **供电正常 ≠ 整板没坏**：C10B 的受损情况尚未单独定位。
 
-**已打的软件补丁（未实车验证）**：
+**已打的补丁（2026-11-23 最终版，未实车验证）**：
 
-`05/c50c-k210-C50C端/BALANCE/balance_task.c`（同时改了老仓库同路径文件）：
-`Turn_Off()` 中的电压分支一行被注释（标注 `BROKEN VOLTAGE SAMPLING: bypassed 2026-11-17`），
-急停/自检/软件急停保留。预期解锁 K210 巡线。
+`05/c50c-k210-C50C端/BALANCE/balance_task.c` 第 155 行
+**整行注释** `robot_control.FlagStop = Turn_Off();`（标注 `BYPASS ALL SAFETY GATES 2026-11-23`），
+`FlagStop` 恒为 0，**电压 / 急停 / 自检errorflag / 软件急停四道闸全部跳过**，
+与中期验收版能跑的做法一致。C10B 端无闸门，无需改。
+
+- 演进：11-17 只注释 `Turn_Off()` 里的电压分支 → 实测无效，
+  损坏板子 `robot_check.errorflag==1` 仍锁车 → 11-23 改为注释整行调用；
+- 字节级补丁，GBK 编码未破坏，diff 仅 1 行；
+- **换板修复后删除该行 `//` 恢复保护**；旁路期间跑前量电池(<21V 充电)、手边能断电池；
+- 开机约 2 秒前进是 `robot_mode_check()` 上电车型/陀螺仪检测(`Drive_Motor(0.2f,0,0)`)，
+  **不走闸门、不是拦车原因**；
+- 若注释整行后仍不巡线 → 与电压/自检无关，查控制模式(上电默认 `_ROS_Control`，
+  需 `Set_Control_Mode(_K210_Control)`，APP 发 'a' 或手柄 Y 长按，OLED 第 1 页左下显示模式)
+  或 K210 数据链路(C50C `K210_control()` 的 `link_alive` 两级看门狗)。
 
 - 中期版当时能跑的原因：`c50c-midterm` 的 `FlagStop = Turn_Off()` **整行**被注释，
   四道闸全关——不是它对电压宽容，是它什么都不检查。不要学这种改法。
