@@ -1,0 +1,48 @@
+{
+  "script": "E:\\ZJU_Projects\\Coding\\zju-wheeltec-car-course\\07-结题与答辩\\综合实验-K210识别\\03-K210脚本\\recognize_sign_k210.py",
+  "snapshots": 20,
+  "uart_bytes": 280,
+  "uart_frames": 20,
+  "start_rle": [
+    [
+      0,
+      20
+    ]
+  ],
+  "start_counts": {
+    "0": 20
+  },
+  "start_tail": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "last_frame": {
+    "cam_w": 320,
+    "cam_h": 240,
+    "cx": 160,
+    "cy": 220,
+    "size": 3120,
+    "start": 0
+  },
+  "lcd_images": 20,
+  "logs_tail": [],
+  "error": null
+}

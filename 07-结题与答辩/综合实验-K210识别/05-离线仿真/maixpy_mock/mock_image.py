@@ -57,6 +57,11 @@ def _to_rgb(arr):
     return np.stack([arr, arr, arr], axis=2)
 
 
+def _lab_f(t):
+    """CIELAB 的 f(t) 分段函数。"""
+    return np.where(t > 0.008856, np.cbrt(t), 7.787 * t + 16.0 / 116.0)
+
+
 class Image:
     def __init__(self, *args):
         # image.Image("/sd/xxx.bmp")  或  image.Image(w, h, fmt, buffer)
@@ -216,12 +221,32 @@ class Image:
 
     # ---------------------------------------------------- 阈值 -> 掩膜
     def _lab_arrays(self):
-        pil = PILImage.fromarray(_to_rgb(self._arr))
-        lab = np.asarray(pil.convert('LAB'), dtype=np.int16)
-        L = lab[:, :, 0].astype(np.float32) * 100.0 / 255.0
-        a = lab[:, :, 1].astype(np.float32) - 128.0
-        b = lab[:, :, 2].astype(np.float32) - 128.0
-        return L, a, b
+        """标准 sRGB→CIELAB(D65)，返回 (L 0~100, a 有符号, b 有符号)。
+
+        2026-11-30 修正：原先用 PIL `convert('LAB')` 再各通道 -128，实测 Pillow
+        的 LAB 输出不是 a*=值+128 的编码（灰度会得到 a=b=0，纯红 a=81/b=70，
+        纯绿 a=177/b=81），减 128 后红/绿/中性色的 a/b 全错，导致仿真里所有
+        RGB565+LAB 颜色阈值不可信。这里改成标准公式，与 CanMV imlib 的
+        find_blobs LAB 阈值约定（L 0~100、a/b 有符号）一致。
+        （imlib 走 RGB565 查表，和标准 CIE 数值可能差几个单位，实车仍需标定。）
+        """
+        rgb = _to_rgb(self._arr).astype(np.float64) / 255.0
+        lin = np.where(rgb <= 0.04045, rgb / 12.92,
+                       ((rgb + 0.055) / 1.055) ** 2.4)
+        r = lin[:, :, 0]
+        g = lin[:, :, 1]
+        b = lin[:, :, 2]
+        x = 0.4124564 * r + 0.3575761 * g + 0.1804375 * b
+        y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b
+        z = 0.0193339 * r + 0.1191920 * g + 0.9503041 * b
+        xn, yn, zn = 0.95047, 1.0, 1.08883
+        fx = _lab_f(x / xn)
+        fy = _lab_f(y / yn)
+        fz = _lab_f(z / zn)
+        L = (116.0 * fy - 16.0).astype(np.float32)
+        a = (500.0 * (fx - fy)).astype(np.float32)
+        bb = (200.0 * (fy - fz)).astype(np.float32)
+        return L, a, bb
 
     def _threshold_mask(self, thresholds, roi):
         x0, y0, w, h = 0, 0, self.width(), self.height()

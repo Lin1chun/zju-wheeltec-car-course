@@ -38,7 +38,21 @@ $py = "C:\Users\70336\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\
 # ③ 路标模式：把黑白路标合成到「灰地面+底部黑线」的场景里
 & $py run_offline.py --script "..\03-K210脚本\recognize_sign_k210.py" `
     --compose-sign "..\示例图片\B3-路标-停.jpg" --frames 20
+
+# ④ 数字压力表（7 段 LED）场景（图由 02-原型验证/digital_meter_read.py 的 --make-scenes 生成）
+& $py run_offline.py --script "..\03-K210脚本\recognize_gauge_k210.py" `
+    --image "..\02-原型验证\输出\数码管_仿真场景_数显表_QVGA.png" --frames 12
+& $py run_offline.py --script "..\03-K210脚本\recognize_gauge_k210.py" `
+    --image "..\02-原型验证\输出\数码管_仿真场景_三合一_QVGA.png" --frames 20
+
+# ⑤ 交通灯序列（红→绿；帧序列由 02-原型验证/traffic_light_read.py 生成）
+& $py run_sign_sequence_sim.py --script "..\03-K210脚本\recognize_sign_k210.py" `
+    --frames-dir "..\02-原型验证\输出\交通灯_序列_红转绿" --out "输出\traffic_light_redgreen"
 ```
+
+> `run_sign_sequence_sim.py`（帧序列入口）参数与 `run_offline.py` 类似：
+> `--script` / `--frames-dir` / `--frames`（0=全部）/ `--out` / `--no-lcd`。
+> 新增的数字表/交通灯验证结果见 [`验证记录.md`](验证记录.md) §4、§5。
 
 参数：
 
@@ -107,6 +121,11 @@ $py = "C:\Users\70336\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\
 6. 定时器：每喂一帧触发一次回调（相当于主循环每轮都收到 20Hz 发送节拍），
    不模拟真实 50ms 时序。
 7. 帧源：把样例照片等比缩放到 QVGA/VGA 后当作相机帧，无运动模糊/噪声。
+8. **RGB565+LAB 颜色阈值的近似（2026-11-30 修正）**：原 `mock_image._lab_arrays` 用
+   PIL `convert('LAB')` 后各通道 -128，实测 Pillow 的 LAB 编码不是 a*+128/b*+128
+   （灰度的 a/b 会变成 -128、纯红 a 从 +80 变成 -49），导致**仿真里所有 A/B 颜色阈值
+   不可信**。现已改成标准 sRGB→CIELAB(D65) 的 numpy 实现（L 0~100、a/b 有符号），
+   与 CanMV imlib 的 LAB 阈值约定一致；imlib 走 RGB565 查表，数值仍可能差几个单位。
 
 ## 5. 已验证记录（2026-11-30）
 
@@ -124,3 +143,9 @@ report.json；B5 单箭头输入场景在 `验证证据/输入场景/`，生成�
 - `recognize_sign_k210.py`（20 帧/场景）：B2→`2`(掉头)、B3→`1`(停)、B4→`0`(直行)、
   B5 单左箭头→`2`(左转)、B5 单右箭头→`3`(右转)，全部 20/20 合法帧；B5 原页双箭头
   整页入镜会被合成一个候选（已知限制，见验证记录）。
+- `recognize_sign_k210.py` 的**交通灯时序**（2026-11-30 集成后新增）：用
+  `run_sign_sequence_sim.py` 喂 `02-原型验证/输出/交通灯_序列_*/frame_*.png`：
+  红 12 帧→绿 18 帧 `[(0,5),(1,12),(0,13)]`（红灯停→绿灯恢复）；全绿/黄灯(策略0)/无灯
+  均 `[(0,20)]`；远红 `[(0,5),(1,15)]`；红灯+掉头路标同框 `[(0,5),(1,15)]`（红灯优先）、
+  绿灯+掉头路标同框 `[(0,8),(2,12)]`（绿灯后正常掉头）。证据在 `验证证据/交通灯_*`，
+  输入序列在 `验证证据/输入场景/交通灯_序列_*`，详见 `../03-K210脚本/README-交通灯模式.md`。

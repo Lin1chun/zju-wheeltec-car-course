@@ -53,7 +53,10 @@ from fpioa_manager import fm
 USE_VGA = False             # False=QVGA 320x240（推荐，帧率/内存都轻松）
                             # True =VGA 640x480：find_circles/扫描耗时约 4 倍、
                             # 且 AprilTag 必须走缩小副本（见 TAG 注释）
-USE_GRAYSCALE = True        # True=GRAYSCALE（压力表/标签都用灰度，快且省内存）
+USE_GRAYSCALE = False       # RGB565（推荐：7 段红色 LED 在灰度图里很暗，RGB565 才能
+                            #   用 R-通道分离；压力表指针/AprilTag 在 RGB565 下也工作）
+                            # 设 True 则只用灰度路径：指针表+AprilTag 可用，
+                            #   DIGITAL_ENABLE 会被自动关闭（红色数码管无法可靠分割）
 SENSOR_DUAL_BUFF = 1        # 双缓冲（提帧率；内存紧张可改 0）
 FIX_SENSOR_GAIN = False     # True=固化自动增益/白平衡（灰度阈值稳定后锁定用）
 
@@ -74,6 +77,33 @@ TAG_KEEP_FRAMES = 15            # 没检测到后 tag 显示保持多少帧
 QR_ENABLE = False               # 老师样例里不是真 QR 而是 AprilTag，故默认关
 QR_LENS_CORR = 1.8              # find_qrcodes 前做镜头畸变校正（例程常用 1.8）
 QR_SCAN_EVERY = 10
+
+# ---------------- 数字压力表：红色 7 段 LED 数码管（场景2 的 45% 单项） ----------------
+# 只在 RGB565 下工作；灰度模式下自动关闭。算法见 README-数字仪表读数.md。
+DIGITAL_ENABLE = True
+DIGITAL_REQUIRE_TAG = False     # True：只有看到 AprilTag（说明到了表位）才读数字表
+DIGITAL_SCAN_EVERY = 2          # 每 N 帧扫描一次数字表（省算力；稳定确认另有帧数）
+DIGITAL_ROI = None              # None=全幅；也可 (x, y, w, h) 限定搜索区
+DIGITAL_LAB_THRESH = (20, 95, 25, 127, 0, 90)
+                                # find_blobs 找红色 LED 的 LAB 阈值（L,A,B 上下限）
+                                # 红色 LED: L 较高、A 大正、B 中等正；蓝/黑面板 A≈0
+DIGITAL_MIN_H = 8               # 显示条最小高度（px）
+DIGITAL_MAX_DISPLAYS = 2        # 最多同时读几行数码管（A5 电源就有 2 行）
+DIGITAL_RATIO = 0.62            # 7 段管 单字宽/字高（估位数用）
+DIGITAL_COUNT = 4               # 位数：0=自动估；默认 4（老师参考图/数显压力表为 4 位，
+                                #   实测若为 3 位改成 3；固定位数比自动估更稳）
+DIGITAL_DP_POS = None           # 小数点位置：None=自动探测；-1=无小数点；k>=0=第 k 位后
+DIGITAL_RED_FLOOR = 40          # 红度分数 red=R-max(G,B) 的 0 点
+DIGITAL_RED_SCALE = 110         # 红度分数满量程
+DIGITAL_SEG_MIN = 0.55          # 段点亮判据（探测点最大红度分数）
+DIGITAL_STABLE_FRAMES = 3       # 连续多少帧读到相同文本才确认（LCD 显示确认值）
+
+# ---------------- 压力表：RGB565 下的灰度处理 ----------------
+GAUGE_GRAY_COPY = True          # RGB565 模式下，指针表检测先转一份灰度副本再跑
+                                # （与灰度路径结果完全一致；代价：QVGA 每次约 76KB+230KB
+                                #   临时分配，帧率高/内存紧时改 False —— 真机 imlib 对
+                                #   RGB565 的 find_circles 正常，只有离线 mock 的近似
+                                #   Hough 在 RGB565 下偏差大）
 
 # ---------------- 压力表：表盘圆 ----------------
 GAUGE_ENABLE = True
@@ -213,6 +243,14 @@ g_tag_hold = 0           # tag 显示保持计数（检测周期内偶尔漏检�
 g_qr_payload = ''        # 真二维码 payload（QR_ENABLE 时用）
 g_draw_rgb = False       # True=绘制前先转 RGB565 副本（灰度直绘失效时自动开启）
 
+g_digital_texts = []     # 本帧解出的数码管文本列表（按从上到下）
+g_digital_boxes = []     # 本帧数码管的 bbox 列表 [(x,y,w,h)]
+g_digital_confirmed = '' # 连续多帧一致的确认读数
+g_digital_hist = []      # 最近几次扫描的文本（稳定确认用）
+g_digital_value = None   # 确认读数的 float
+g_digital_try = 0        # 显示条候选轮转（多行时优先不同行）
+
+g_gauge_gray = False     # 当前指针表处理用的图像是否为灰度（RGB 模式会用灰度副本）
 g_frame_count = 0
 
 
@@ -474,6 +512,426 @@ def pick_circle(cands):
 
 
 # ============================================================================
+# ======================= 识别：7 段 LED 数字仪表 ============================
+# ============================================================================
+# 与 PC 原型 02-原型验证/digital_meter_read.py 同构：
+#   find_blobs(LAB 红色阈值) 找亮段 -> 二维包围盒聚类成显示条 -> 按位数假设
+#   （等分/右对齐）划数字位 -> 每个数字位在 7 段中心线上取探测点，用红度分数
+#   R-max(G,B) 判段是否点亮 -> 7 段码表解码 -> 小数点 -> 文本/数值。
+# 相比 PC 版简化：探测点更少（省 get_pixel），位数/小数点可用 CONFIG 写死。
+
+# 7 段“探测点”（相对数字位 cell 的归一化 u,v）；单点采样（K210 省算力）
+DIG_SEG_PROBES = {
+    'a': [(0.35, 0.07), (0.50, 0.07), (0.65, 0.07)],
+    'b': [(0.84, 0.25), (0.84, 0.33), (0.84, 0.41), (0.90, 0.33)],
+    'c': [(0.84, 0.59), (0.84, 0.67), (0.84, 0.75), (0.90, 0.67)],
+    'd': [(0.35, 0.93), (0.50, 0.93), (0.65, 0.93)],
+    'e': [(0.06, 0.59), (0.06, 0.67), (0.06, 0.75), (0.11, 0.67)],
+    'f': [(0.06, 0.25), (0.06, 0.33), (0.06, 0.41), (0.11, 0.33)],
+    'g': [(0.42, 0.50), (0.50, 0.50), (0.58, 0.50)],
+}
+DIG_SEG_ORDER = ('a', 'b', 'c', 'd', 'e', 'f', 'g')
+DIG_DP_PROBES = [(0.86, 0.93), (0.94, 0.93), (0.90, 1.00)]
+DIG_SEG_CODE = {
+    0x3F: '0', 0x06: '1', 0x5B: '2', 0x4F: '3', 0x66: '4',
+    0x6D: '5', 0x7D: '6', 0x07: '7', 0x7F: '8', 0x6F: '9',
+    0x40: '-', 0x00: ' ',
+}
+
+
+def _rgb_red(img, x, y):
+    """取像素红度分数 R - max(G,B)；越界返回 -1。"""
+    if x < 0 or y < 0 or x >= W or y >= H:
+        return -1
+    p = img.get_pixel(x, y)
+    if p is None:
+        return -1
+    r = p[0]
+    g = p[1]
+    b = p[2]
+    m = g if g > b else b
+    return r - m
+
+
+def _red_score(red):
+    p = (red - DIGITAL_RED_FLOOR) / float(DIGITAL_RED_SCALE)
+    if p < 0.0:
+        return 0.0
+    if p > 1.0:
+        return 1.0
+    return p
+
+
+def _probe_score(img, x0, cw, y0, ch, probes):
+    """一组探测点的最大红度分数（[0,1]）。"""
+    best = -1
+    for (u, v) in probes:
+        x = int(x0 + u * cw + 0.5)
+        y = int(y0 + v * ch + 0.5)
+        r = _rgb_red(img, x, y)
+        if r > best:
+            best = r
+    return _red_score(best)
+
+
+def _digital_cluster(blobs, h):
+    """把 find_blobs 的亮段按二维包围盒距离聚成显示条（x/y 阈值不同）。"""
+    n = len(blobs)
+    parent = list(range(n))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    for i in range(n):
+        a = blobs[i]
+        for j in range(i + 1, n):
+            b = blobs[j]
+            hmax = a['h'] if a['h'] > b['h'] else b['h']
+            gx = (a['x'] if a['x'] > b['x'] else b['x']) - \
+                 (a['x'] + a['w'] if a['x'] + a['w'] < b['x'] + b['w']
+                  else b['x'] + b['w'])
+            gy = (a['y'] if a['y'] > b['y'] else b['y']) - \
+                 (a['y'] + a['h'] if a['y'] + a['h'] < b['y'] + b['h']
+                  else b['y'] + b['h'])
+            if gx <= 0.7 * hmax and gy <= 0.2 * hmax:
+                ra, rb = find(i), find(j)
+                if ra != rb:
+                    parent[rb] = ra
+    groups = {}
+    for i in range(n):
+        groups.setdefault(find(i), []).append(blobs[i])
+    rows = []
+    for g in groups.values():
+        x0 = min(b['x'] for b in g)
+        x1 = max(b['x'] + b['w'] for b in g)
+        y0 = min(b['y'] for b in g)
+        y1 = max(b['y'] + b['h'] for b in g)
+        w = x1 - x0
+        hh = y1 - y0
+        if hh < DIGITAL_MIN_H:
+            continue
+        if w < hh * 0.12:
+            continue
+        rows.append({'x': x0, 'y': y0, 'w': w, 'h': hh, 'blobs': g})
+    rows.sort(key=lambda r: r['y'])
+    return rows
+
+
+def digital_find_displays(img):
+    """find_blobs(LAB 红阈值) -> 显示条候选列表。"""
+    try:
+        blobs = img.find_blobs([DIGITAL_LAB_THRESH],
+                               roi=DIGITAL_ROI,
+                               pixels_threshold=3, area_threshold=3,
+                               merge=False, margin=0)
+    except Exception as e:
+        print('digital find_blobs error:', e)
+        return []
+    if not blobs:
+        return []
+    segs = []
+    for b in blobs:
+        x, y, w, h = b.rect()
+        if w < 2 or h < 2:
+            continue
+        segs.append({'x': x, 'y': y, 'w': w, 'h': h,
+                     'cx': b.cx(), 'cy': b.cy(), 'pixels': b.pixels()})
+    return _digital_cluster(segs, 0)[:DIGITAL_MAX_DISPLAYS]
+
+
+def digital_decode_cell(img, blobs, cx0, cx1, ry0, ry1, row_h):
+    """解一位数字（K210 简化版）：返回 (digit|None, dp, code)。"""
+    # 该 cell 内的 blob 用来估“局部 y 范围”（容忍斜拍导致各数字基线不同）
+    in_cell = []
+    for b in blobs:
+        if cx0 - 1 <= b['cx'] < cx1 + 1:
+            in_cell.append(b)
+    if not in_cell:
+        return ' ', False, 0
+    # 局部 y 范围只统计“数字笔画”级别的 blob（高度 > 0.25*字高），
+    # 否则小数点(小方点)会把 y 范围拉长，后续 v 归一化就偏了。
+    tall = [b for b in in_cell if b['h'] > 0.25 * row_h or b['w'] > 0.25 * row_h]
+    if not tall:
+        tall = in_cell
+    ly0 = min(b['y'] for b in tall)
+    ly1 = max(b['y'] + b['h'] for b in tall)
+    # 窄数字位特判 = "1"（只有右竖段，宽度远小于字高）
+    gw = max(b['x'] + b['w'] for b in in_cell) - min(b['x'] for b in in_cell)
+    gh = ly1 - ly0
+    if gh > 0.5 * row_h and gw < 0.30 * gh:
+        return '1', False, DIG_SEG_CODE_REV['1']
+    cw = float(cx1 - cx0)
+    ch = float(ly1 - ly0)
+    if ch < 0.4 * row_h:
+        return None, False, 0
+    code = 0
+    for i, name in enumerate(DIG_SEG_ORDER):
+        sc = _probe_score(img, cx0, cw, ly0, ch, DIG_SEG_PROBES[name])
+        if sc >= DIGITAL_SEG_MIN:
+            code |= (1 << i)
+    digit = DIG_SEG_CODE.get(code)
+    # 小数点：红度分数 + 左右邻域校验（邻域是数字笔画时不算 DP）
+    dp_sc = _probe_score(img, cx0, cw, ly0, ch, DIG_DP_PROBES)
+    dp = dp_sc >= DIGITAL_SEG_MIN
+    return digit, dp, code
+
+
+DIG_SEG_CODE_REV = dict((v, k) for k, v in DIG_SEG_CODE.items())
+
+
+def _digital_x_runs(row):
+    """用 blob 的 x 区间重建“列占用”，返回连续覆盖的 x 区间列表。
+
+    find_blobs 的每个亮段都带 bbox；把它们的 x 区间投影到一条轴上并合并，
+    就近似得到像素级投影——同一数字位的笔画在 x 上连成一段，数字位之间
+    有间隙。这样即使 "1" 这种窄数字位把整个显示条 bbox 拉偏，也能正确分位。
+    """
+    if not row['blobs']:
+        return []
+    x0 = row['x']
+    x1 = row['x'] + row['w']
+    ncol = x1 - x0 + 1
+    if ncol <= 0:
+        return []
+    cov = bytearray(ncol)
+    for b in row['blobs']:
+        a = b['x'] - x0
+        c = b['x'] + b['w'] - x0
+        if a < 0:
+            a = 0
+        if c > ncol:
+            c = ncol
+        for i in range(a, c):
+            cov[i] = 1
+    runs = []
+    i = 0
+    while i < ncol:
+        if cov[i]:
+            j = i
+            while j < ncol and cov[j]:
+                j += 1
+            runs.append((x0 + i, x0 + j))
+            i = j
+        else:
+            i += 1
+    return runs
+
+
+def _digital_estimate_pitch(runs, n, h):
+    """用 run 右边缘的“等差序列”估数字节距（更稳）。
+
+    7 段模块每个数字位最右端都有一段亮笔画（1/3/7 也有右侧端点），所以数字位
+    右边缘在 x 上构成等差数列，公差 = 数字节距（字宽+间隙）。真实拍照时一个
+    数字位会拆成 2~3 个 run，不能直接数 run；这里在 run 右边缘里搜索“长度 n、
+    间距 p、误差 <=2px”的等差数列，取匹配最好/跨度最大的那个。
+    """
+    edges = sorted(set([r[1] for r in runs]))
+    if len(edges) < n:
+        return None
+    p_lo = int(0.50 * h)
+    p_hi = int(1.15 * h)
+    if p_lo < 3:
+        p_lo = 3
+    best = None    # (score, p, start_x)
+    for i in range(len(edges)):
+        for p in range(p_lo, p_hi + 1):
+            x0 = edges[i]
+            score = 0
+            for k in range(n):
+                target = x0 + k * p
+                ok = False
+                for e in edges:
+                    if abs(e - target) <= 2:
+                        ok = True
+                        break
+                if ok:
+                    score += 1
+            if score < n:
+                continue
+            span = x0 + (n - 1) * p
+            if best is None or score > best[0] or (score == best[0] and span > best[3]):
+                best = (score, p, x0, span)
+    if best is None:
+        return None
+    return (best[1], best[2] + (n - 1) * best[1])
+
+
+def _digital_cells_from_runs(runs, n, h, x1=None):
+    """用 run / 节距推数字位 cell；失败返回 (None, [])。
+
+    优先用“节距 + 右边缘”锚定：7 段模块每个数字位最右端都有亮笔画，数字位
+    右边缘近似等差，各种数字图案（1/3/7 内缩、笔画分裂）都不影响；
+    节距估不出来时退回“宽 run 中点”法（数字位之间有清晰暗缝的简单情况）。
+    """
+    wide = []
+    narrow = []
+    for r in runs:
+        if (r[1] - r[0]) >= 0.12 * h:
+            wide.append(r)
+        else:
+            narrow.append(r)
+    cells = None
+    dp_flags = [False] * n
+    est = _digital_estimate_pitch(runs, n, h)
+    if est is not None:
+        pitch, x_end = est
+        cw = pitch * 0.86
+        cells = []
+        for k in range(n):
+            rx1 = x_end - (n - 1 - k) * pitch
+            cells.append((rx1 - cw, rx1))
+    elif len(wide) == n:
+        cells = []
+        for k in range(n):
+            rx0 = wide[k][0]
+            rx1 = wide[k][1]
+            if k > 0:
+                cx0 = (wide[k - 1][1] + rx0) / 2.0
+            else:
+                cx0 = rx0 - 0.08 * h
+            if k < n - 1:
+                cx1 = (rx1 + wide[k + 1][0]) / 2.0
+            else:
+                cx1 = rx1 + 0.08 * h
+            cells.append((cx0, cx1))
+    else:
+        return None, []
+    for (nx0, nx1) in narrow:
+        nmid = (nx0 + nx1) / 2.0
+        for k in range(n - 1):
+            if cells[k][1] - 0.06 * h <= nmid <= cells[k + 1][0] + 0.06 * h:
+                dp_flags[k] = True
+    return cells, dp_flags
+
+
+def _digital_decode_with_n(img, row, n, anchor):
+    """按给定位数 + 网格锚定方式解一条显示；失败返回 None。
+
+    优先用 blob 的 x 投影 run 锚定数字位（对齐 PC 版流程）；run 数不等时
+    再退回等分 / 右对齐。
+    """
+    x0 = row['x']
+    x1 = row['x'] + row['w']
+    y0 = row['y']
+    y1 = row['y'] + row['h']
+    h = float(row['h'])
+    cells, dp_flags = _digital_cells_from_runs(_digital_x_runs(row), n, h, x1)
+    used_runs = cells is not None
+    if not used_runs:
+        if anchor == 'right':
+            cw = DIGITAL_RATIO * h
+            pitch = cw * 1.16
+            cells = []
+            for k in range(n):
+                rx1 = x1 - (n - 1 - k) * pitch
+                cells.append((rx1 - cw, rx1))
+        else:
+            cw = (x1 - x0) / float(n)
+            cells = [(x0 + k * cw, x0 + (k + 1) * cw) for k in range(n)]
+        dp_flags = [False] * n
+    digits = []
+    dp_after = []
+    for k in range(n):
+        d, dp, code = digital_decode_cell(img, row['blobs'], cells[k][0],
+                                          cells[k][1], y0, y1, h)
+        if d is None:
+            return None
+        digits.append(d)
+        if used_runs and dp_flags[k]:
+            dp = True
+        if DIGITAL_DP_POS is not None:
+            dp = (k == DIGITAL_DP_POS)
+        dp_after.append(dp)
+    non_blank = 0
+    for d in digits:
+        if d != ' ':
+            non_blank += 1
+    if n > 1 and non_blank < 2:
+        return None
+    text = ''
+    for k in range(n):
+        text += digits[k]
+        if dp_after[k] and k < n - 1:
+            text += '.'
+    text = text.strip()
+    if not text or '.' in text[-1:]:
+        return None
+    # 文本长度合理范围（数字表一般 1~6 个字符，含小数点）
+    if len(text) < 1 or len(text) > 6:
+        return None
+    return {'text': text, 'digit_count': n, 'anchor': anchor}
+
+
+def digital_decode_display(img, row):
+    """解一条显示：多假设（位数 N/±1 × 等分/右对齐）取第一个成功结果。"""
+    h = float(row['h'])
+    if DIGITAL_COUNT and DIGITAL_COUNT > 0:
+        trials = [(DIGITAL_COUNT, 'equal'), (DIGITAL_COUNT, 'right')]
+    else:
+        base = int(round(row['w'] / (DIGITAL_RATIO * h)))
+        if base < 1:
+            base = 1
+        if base > 5:
+            base = 5
+        trials = [(base, 'equal'), (base, 'right'),
+                  (base + 1, 'equal'), (base + 1, 'right'),
+                  (base - 1, 'equal')]
+    for (n, anchor) in trials:
+        if n < 1 or n > 6:
+            continue
+        r = _digital_decode_with_n(img, row, n, anchor)
+        if r is not None:
+            return r
+    return None
+
+
+def digital_scan(img):
+    """一帧数字仪表识别：返回 [(text, bbox), ...]（按从上到下）。"""
+    out = []
+    if not DIGITAL_ENABLE:
+        return out
+    rows = digital_find_displays(img)
+    for row in rows:
+        r = digital_decode_display(img, row)
+        if r is None:
+            continue
+        out.append((r['text'], (row['x'], row['y'], row['w'], row['h'])))
+    return out
+
+
+def digital_update(img):
+    """更新数字表状态（多次一致才确认）。"""
+    global g_digital_texts, g_digital_boxes, g_digital_confirmed
+    global g_digital_hist, g_digital_value
+    if DIGITAL_REQUIRE_TAG and not g_tag_list:
+        return
+    res = digital_scan(img)
+    g_digital_texts = [t for (t, b) in res]
+    g_digital_boxes = [b for (t, b) in res]
+    if not g_digital_texts:
+        g_digital_hist = []
+        return
+    g_digital_hist.append(g_digital_texts[0])
+    while len(g_digital_hist) > DIGITAL_STABLE_FRAMES:
+        g_digital_hist.pop(0)
+    if len(g_digital_hist) >= DIGITAL_STABLE_FRAMES:
+        same = True
+        for t in g_digital_hist:
+            if t != g_digital_hist[0]:
+                same = False
+                break
+        if same:
+            g_digital_confirmed = g_digital_hist[0]
+            try:
+                g_digital_value = float(g_digital_confirmed)
+            except ValueError:
+                g_digital_value = None
+
+
+# ============================================================================
 # ============================ 识别：指针角度 ================================
 # ============================================================================
 def _solve3(a, b):
@@ -528,7 +986,7 @@ def refine_dial_center(img, cx, cy, r):
                 v = img.get_pixel(x, y)
                 if v is None:
                     v = 255
-                elif not USE_GRAYSCALE:
+                elif not g_gauge_gray:
                     v = (v[0] + v[1] + v[2]) // 3
             vals[i] = v
             if v > vmax:
@@ -622,7 +1080,7 @@ def dial_likeness(img, cx, cy, r):
             v = img.get_pixel(x, y)
             if v is None:
                 v = 255
-            elif not USE_GRAYSCALE:
+            elif not g_gauge_gray:
                 v = (v[0] + v[1] + v[2]) // 3
         face_sum += v
         if v >= FACE_BRIGHT_MIN:
@@ -635,7 +1093,7 @@ def dial_likeness(img, cx, cy, r):
             v = img.get_pixel(x, y)
             if v is None:
                 v = 255
-            elif not USE_GRAYSCALE:
+            elif not g_gauge_gray:
                 v = (v[0] + v[1] + v[2]) // 3
         bez_sum += v
         if v < DARK_THRESH:
@@ -662,7 +1120,7 @@ def _dark_frac_at(img, cx, cy, r, s, c):
             v = img.get_pixel(x, y)
             if v is None:
                 continue
-            if not USE_GRAYSCALE:
+            if not g_gauge_gray:
                 v = (v[0] + v[1] + v[2]) // 3
             if v < DARK_THRESH:
                 dark += 1
@@ -744,6 +1202,7 @@ def gauge_step(img):
     """
     global g_state, g_value_hist, g_lock_value, g_lost_count
     global g_last_circle, g_cand_count, g_prominence, g_valid
+    global g_gauge_gray
 
     res = {'ok': False, 'cx': 0, 'cy': 0, 'r': 0, 'deg': 0.0,
            'peak': 0.0, 'prom': 0.0, 'value': 0.0, 'value_clip': 0.0,
@@ -751,7 +1210,24 @@ def gauge_step(img):
     if not GAUGE_ENABLE:
         return res
 
-    cands = find_circle_candidates(img)
+    gimg = img
+    if (not USE_GRAYSCALE) and GAUGE_GRAY_COPY:
+        try:
+            # 真固件：to_grayscale(copy=True)（copy=True 必须给，否则原地转会 assert）；
+            # 离线仿真 mock 不接受 copy 参数，退回无参调用。
+            try:
+                gimg = img.to_grayscale(copy=True)
+            except TypeError:
+                gimg = img.to_grayscale()
+            g_gauge_gray = True
+        except Exception as e:
+            print('gauge gray copy error:', e)
+            gimg = img
+            g_gauge_gray = False
+    else:
+        g_gauge_gray = USE_GRAYSCALE
+
+    cands = find_circle_candidates(gimg)
     g_cand_count = len(cands)
     res['cands'] = len(cands)
     circle = pick_circle(cands)
@@ -765,12 +1241,12 @@ def gauge_step(img):
     cx, cy, r = circle
     # 圆心精修：find_circles 的圆心可能有几像素偏差，极坐标扫描对圆心很敏感
     if REFINE_ENABLE:
-        ncx, ncy, nr, ok_refine = refine_dial_center(img, cx, cy, r)
+        ncx, ncy, nr, ok_refine = refine_dial_center(gimg, cx, cy, r)
         if ok_refine:
             cx, cy, r = ncx, ncy, nr
     res['cx'], res['cy'], res['r'] = cx, cy, r
     # 表盘外观校验：白面+黑表圈；不像表盘（如二维码盒子边缘的假圆）直接判无效
-    ok_face, face_mean, bez_mean = dial_likeness(img, cx, cy, r)
+    ok_face, face_mean, bez_mean = dial_likeness(gimg, cx, cy, r)
     res['face_mean'] = face_mean
     res['bezel_mean'] = bez_mean
     if not ok_face:
@@ -779,7 +1255,7 @@ def gauge_step(img):
         g_lost_count += 1
         _state_after_invalid()
         return res
-    ok, deg, peak, prom = needle_scan(img, cx, cy, r)
+    ok, deg, peak, prom = needle_scan(gimg, cx, cy, r)
     g_prominence = prom
     res['deg'] = deg
     res['peak'] = peak
@@ -962,6 +1438,20 @@ def _draw_core(img, gauge_res, tag_list, line_info, fps):
     if tag_list:
         img.draw_string(2, 48, 'TAG id=%d' % tag_list[0][0],
                         color=(255, 0, 255), scale=2)
+    # ---- 数字仪表：显示条框 + 读数大字 ----
+    for i in range(len(g_digital_boxes)):
+        bx = g_digital_boxes[i]
+        img.draw_rectangle(bx, color=(255, 128, 0), thickness=2)
+        if i < len(g_digital_texts):
+            img.draw_string(bx[0], bx[1] - 12, 'D%d=%s' % (i + 1, g_digital_texts[i]),
+                            color=(255, 128, 0), scale=1)
+    if g_digital_confirmed:
+        img.draw_string(2, 92, 'D=%s' % g_digital_confirmed,
+                        color=(255, 128, 0), scale=2)
+    elif g_digital_texts:
+        img.draw_string(2, 92, 'D~%s' % g_digital_texts[0],
+                        color=(160, 90, 0), scale=2)
+
     # ---- 真二维码 payload（QR_ENABLE 时） ----
     if g_qr_payload:
         img.draw_string(2, 70, 'QR:%s' % g_qr_payload[:30],
@@ -1073,6 +1563,21 @@ def main():
     print('[UART] %d bps, %dms 定时器置标志，主循环组包' % (UART_BAUD, SEND_PERIOD_MS))
     print('[LINE] %s' % ('SEARCH 时发 start=0 + 黑线 cx/size' if LINE_ENABLE
                          else '手动模式：始终 start=1（车由人推/遥控到位）'))
+    global DIGITAL_ENABLE
+    if DIGITAL_ENABLE and USE_GRAYSCALE:
+        DIGITAL_ENABLE = False
+        print('[DIG] [!] USE_GRAYSCALE=True：红色 7 段 LED 在灰度图里很暗，'
+              '数字表功能已自动关闭（改用 RGB565 才能读数字表）')
+    if DIGITAL_ENABLE:
+        print('[DIG] 7段LED数字表: LAB阈值=%s 每 %d 帧扫描, 稳定 %d 帧, '
+              '位数=%s, 小数点=%s, 最多 %d 行'
+              % (str(DIGITAL_LAB_THRESH), DIGITAL_SCAN_EVERY,
+                 DIGITAL_STABLE_FRAMES,
+                 DIGITAL_COUNT if DIGITAL_COUNT > 0 else '自动',
+                 DIGITAL_DP_POS if DIGITAL_DP_POS is not None else '自动',
+                 DIGITAL_MAX_DISPLAYS))
+        print('[DIG] 每帧 get_pixel 预算: 指针扫描 1584 + 圆心精修 208 + '
+              '表盘校验 32 + 数字表 ~108/帧(每%d帧扫一次) < 2000' % DIGITAL_SCAN_EVERY)
     print('==================================================')
 
     # ---------- 2. 主循环 ----------
@@ -1124,6 +1629,13 @@ def main():
         except Exception as e:
             print('tag error:', e)
 
+        # ③.5 数字 7 段 LED 仪表（场景2 的 45% 单项）
+        try:
+            if DIGITAL_ENABLE and (g_frame_count % DIGITAL_SCAN_EVERY == 0):
+                digital_update(img)
+        except Exception as e:
+            print('digital error:', e)
+
         # ④ 真二维码（默认关；找到就 print 出来，LCD 显示 payload）
         if QR_ENABLE and (g_frame_count % QR_SCAN_EVERY == 0):
             try:
@@ -1144,12 +1656,15 @@ def main():
         # ⑥ 打印同步（每 PRINT_EVERY 帧）
         if PRINT_EVERY > 0 and (g_frame_count % PRINT_EVERY == 0):
             print('[%5d] state=%s P=%.3fMPa R=%d prom=%.2f cand=%d '
-                  'needle=%.1fdeg tag=%s fps=%.1f'
+                  'needle=%.1fdeg tag=%s D=%s fps=%.1f'
                   % (g_frame_count, 'LOCK' if g_state == STATE_LOCK else 'SEARCH',
                      g_lock_value if g_state == STATE_LOCK else gauge_res['value_clip'],
                      gauge_res['r'], gauge_res['prom'], gauge_res['cands'],
                      gauge_res['deg'],
-                     g_tag_list[0][0] if g_tag_list else '-', g_clock.fps()))
+                     g_tag_list[0][0] if g_tag_list else '-',
+                     g_digital_confirmed if g_digital_confirmed else
+                     (g_digital_texts[0] if g_digital_texts else '-'),
+                     g_clock.fps()))
 
         # ⑦ 可选 GC（长时间运行防堆碎片）
         if GC_COLLECT_EVERY > 0 and (g_frame_count % GC_COLLECT_EVERY == 0):

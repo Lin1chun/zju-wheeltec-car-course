@@ -13,10 +13,13 @@
 3. 动作状态机：连续 CONFIRM_FRAMES 帧同一类别才确认 → 按类别保持对应动作码
    （STOP=1、LEFT=2、RIGHT=3、UTURN=保持 2 更长、STRAIGHT 不动作），
    动作结束后 COOLDOWN_MS 冷却防同一路标重复触发。
-4. 串口：沿用 14 字节帧 <B5H3B（0xCC, Cam_W, Cam_H, follow_x, follow_y, size,
+4. 交通灯识别（场景 3 的 20% 项）：红/黄/绿灯 LAB 颜色阈值 + 亮圆斑 + 灯箱校验；
+   红灯 → 持续发 start=1 停车直到绿灯；绿灯 → 恢复 start=0；黄灯按 CONFIG 策略。
+   与路标动作状态机协调：路标动作/冷却期间不响应交通灯，红灯停车期间不触发路标动作。
+5. 串口：沿用 14 字节帧 <B5H3B（0xCC, Cam_W, Cam_H, follow_x, follow_y, size,
    start, BCC, 0xDD），20Hz 硬件定时器只置发送标志，组包与 uart1.write 都在
    主循环里做（2026-11-23 数据冻结修复的写法，绝不能在中断里 struct.pack）。
-5. LCD 叠加：巡线 ROI、路标候选框、类别/分数、动作状态、fps；print 输出同样信息。
+6. LCD 叠加：巡线 ROI、路标候选框、类别/分数、交通灯灯色、动作状态、fps；print 输出同样信息。
 
 硬件/固件前提
 ============
@@ -156,6 +159,41 @@ CLASSES = ("STOP", "UTURN", "STRAIGHT", "LEFT", "RIGHT")
 DISC_CLASSES = ("STOP", "UTURN", "STRAIGHT")
 TIP2CLASS = {"UP": "STRAIGHT", "DOWN": "UTURN", "LEFT": "LEFT", "RIGHT": "RIGHT"}
 ACTION_NAMES = {0: "LINE", 1: "STOP", 2: "LEFT", 3: "RIGHT"}
+
+# ---- 10. 交通灯识别（场景 3：直行路口红绿灯，按指示通行/停止）----
+# 判据与 02-原型验证/traffic_light_read.py 完全一致（改一边要同步另一边）：
+#   LAB 颜色阈值找亮圆斑 → 面积/宽高比/填充率过滤 → 灯珠亮度校验 → 灯箱环采样校验
+TRAFFIC_LIGHT_ENABLE = True
+LIGHT_ROI = (0, 0, 320, 190)       # 红绿灯检测 ROI（QVGA 上部，含竖排三灯；不碰底部巡线区）
+LIGHT_DETECT_INTERVAL = 2          # 每 N 帧检测一次（红灯要停得及时，比路标检测更频繁）
+# LAB 阈值 (Lmin, Lmax, Amin, Amax, Bmin, Bmax)：亮 LED 的饱和红/黄/绿色
+THRESH_LIGHT_RED = (28, 100, 42, 127, 20, 127)
+THRESH_LIGHT_YELLOW = (52, 100, -25, 20, 30, 127)
+THRESH_LIGHT_GREEN = (30, 100, -128, -35, 15, 127)
+LIGHT_MIN_PIXELS = 25              # 灯珠最少像素（QVGA 下约 14px 直径的亮灯盘约 150px）
+LIGHT_MIN_AREA = 30                # 灯珠外接框最小面积
+LIGHT_ASPECT_MIN = 0.55            # 宽高比范围（圆灯 ≈1，允许透视压扁）
+LIGHT_ASPECT_MAX = 1.80
+LIGHT_MIN_FILL = 0.38              # 外接框内灯珠占比（过曝灯心发白时只剩环带 ~0.43）
+LIGHT_MERGE_MARGIN = 3             # find_blobs 合并间距
+LIGHT_BRIGHT_CHECK = True          # 亮度校验（排除印刷色块/深色图案）
+LIGHT_BRIGHT_PASS = 3              # 9 个采样点里至少几个满足 LED 亮度规则
+LIGHT_REQUIRE_HOUSING = True       # 灯箱校验（排除红色路标/绿色植物等干扰）
+LIGHT_HOUSING_RING = 1.18          # 灯箱环采样：半径 = 该系数 × 灯珠半宽
+LIGHT_HOUSING_SAMPLES = 12         # 环上采样点数
+LIGHT_HOUSING_DARK_FRAC = 0.60     # 环上暗像素比例 >= 该值才算有黑色灯箱
+LIGHT_HOUSING_DARK_GRAY = 80       # 「暗」判据：RGB 灰度 <= 该值（黑灯箱 ~28，路面 ~110）
+LIGHT_CONFIRM_FRAMES = 3           # 连续 N 次检测到同一灯色才确认（防单帧误检）
+YELLOW_POLICY = 0                  # 黄灯策略：0=继续巡线（只显示警告）；1=按红灯停车；2=忽略
+LIGHT_LOST_RESUME_MS = 3000        # 红灯停车中灯丢失超过该时长 → 自动恢复巡线（安全兜底）
+# RGB 亮度规则参数（LED 亮灯时的饱和度/亮度门槛；印刷色块达不到）
+LIGHT_RED_MIN_R = 150
+LIGHT_RED_DIFF = 65
+LIGHT_YELLOW_MIN_R = 160
+LIGHT_YELLOW_MIN_G = 130
+LIGHT_YELLOW_DIFF = 60
+LIGHT_GREEN_MIN_G = 130
+LIGHT_GREEN_DIFF = 45
 
 
 # ===========================================================================
@@ -778,7 +816,156 @@ def inner_crop(g48):
 
 
 # ===========================================================================
-# 七、主程序：初始化
+# 七、交通灯识别（场景 3：红灯停 / 绿灯行 / 黄灯可配）
+# ===========================================================================
+LIGHT_CLASSES = ("RED", "YELLOW", "GREEN")
+LIGHT_THRESH = (("RED", THRESH_LIGHT_RED),
+                ("YELLOW", THRESH_LIGHT_YELLOW),
+                ("GREEN", THRESH_LIGHT_GREEN))
+# 预计算单位圆采样点（避免在 K210 上引入 math 三角函数/浮点开销）
+RING8 = ((1.0, 0.0), (0.7071, 0.7071), (0.0, 1.0), (-0.7071, 0.7071),
+         (-1.0, 0.0), (-0.7071, -0.7071), (0.0, -1.0), (0.7071, -0.7071))
+RING12 = ((1.0, 0.0), (0.8660, 0.5), (0.5, 0.8660), (0.0, 1.0),
+          (-0.5, 0.8660), (-0.8660, 0.5), (-1.0, 0.0), (-0.8660, -0.5),
+          (-0.5, -0.8660), (0.0, -1.0), (0.5, -0.8660), (0.8660, -0.5))
+
+
+def light_bright_ok(r, g, b, color):
+    """LED 亮度/饱和度判据（与 PC 原型 traffic_light_read.BRIGHT_RULES 一致）。"""
+    if color == "RED":
+        mx = g
+        if b > mx:
+            mx = b
+        return (r >= LIGHT_RED_MIN_R) and (r - mx >= LIGHT_RED_DIFF)
+    if color == "YELLOW":
+        mn = r
+        if g < mn:
+            mn = g
+        return (r >= LIGHT_YELLOW_MIN_R) and (g >= LIGHT_YELLOW_MIN_G) and \
+               (mn - b >= LIGHT_YELLOW_DIFF)
+    mx = r
+    if b > mx:
+        mx = b
+    return (g >= LIGHT_GREEN_MIN_G) and (g - mx >= LIGHT_GREEN_DIFF)
+
+
+def light_pixel_rgb(img, px, py):
+    """取像素并返回 (r,g,b)；超出画面/非彩色图返回 None。"""
+    if px < 0 or py < 0 or px >= CAM_W or py >= CAM_H:
+        return None
+    try:
+        p = img.get_pixel(int(px), int(py))
+    except Exception:
+        return None
+    if p is None:
+        return None
+    try:
+        return (p[0], p[1], p[2])
+    except Exception:
+        # 灰度图 get_pixel 返回 int：三通道当一样处理
+        return (p, p, p)
+
+
+def light_bright_check(img, rect, color):
+    """灯珠亮度校验：中心 + 半径 0.72 倍的环带 8 点（与 PC 原型采样点一致）。"""
+    x = rect[0]
+    y = rect[1]
+    w = rect[2]
+    h = rect[3]
+    cx = x + w * 0.5
+    cy = y + h * 0.5
+    rx = w * 0.5 * 0.72
+    ry = h * 0.5 * 0.72
+    if rx < 1.0:
+        rx = 1.0
+    if ry < 1.0:
+        ry = 1.0
+    passed = 0
+    p = light_pixel_rgb(img, cx, cy)
+    if p is not None and light_bright_ok(p[0], p[1], p[2], color):
+        passed += 1
+    for uv in RING8:
+        p = light_pixel_rgb(img, cx + rx * uv[0], cy + ry * uv[1])
+        if p is not None and light_bright_ok(p[0], p[1], p[2], color):
+            passed += 1
+    return passed >= LIGHT_BRIGHT_PASS
+
+
+def light_housing_check(img, rect):
+    """灯箱校验：灯珠周围一圈 12 点是否几乎全黑（排除红色路标/绿色植物等）。"""
+    x = rect[0]
+    y = rect[1]
+    w = rect[2]
+    h = rect[3]
+    cx = x + w * 0.5
+    cy = y + h * 0.5
+    rx = w * 0.5 * LIGHT_HOUSING_RING
+    ry = h * 0.5 * LIGHT_HOUSING_RING
+    if rx < 2.0:
+        rx = 2.0
+    if ry < 2.0:
+        ry = 2.0
+    dark = 0
+    for uv in RING12:
+        p = light_pixel_rgb(img, cx + rx * uv[0], cy + ry * uv[1])
+        if p is None:
+            continue
+        gray = (p[0] * 299 + p[1] * 587 + p[2] * 114) // 1000
+        if gray <= LIGHT_HOUSING_DARK_GRAY:
+            dark += 1
+    return dark * 5 >= LIGHT_HOUSING_SAMPLES * 3
+
+
+def detect_traffic_light(img):
+    """检测交通灯。返回 (cls, score, pixels, rect) 或 None（取得分最高的一个）。
+
+    score = 灯珠像素 × 填充率；同帧出现多个灯（如远处另一方向绿灯）时取最大的
+    （= 离车最近的灯），与 PC 原型的冲突规则一致。
+    """
+    best = None
+    for item in LIGHT_THRESH:
+        color = item[0]
+        th = item[1]
+        try:
+            blobs = img.find_blobs([th], roi=LIGHT_ROI,
+                                   pixels_threshold=LIGHT_MIN_PIXELS,
+                                   area_threshold=LIGHT_MIN_AREA,
+                                   merge=True, margin=LIGHT_MERGE_MARGIN)
+        except Exception as e:
+            print("交通灯 find_blobs error: %s" % e)
+            continue
+        for b in blobs:
+            r = b.rect()
+            x = r[0]
+            y = r[1]
+            w = r[2]
+            h = r[3]
+            if w <= 0 or h <= 0:
+                continue
+            area = w * h
+            if area < LIGHT_MIN_AREA or b.pixels() < LIGHT_MIN_PIXELS:
+                continue
+            aspect = w / float(h)
+            if aspect < LIGHT_ASPECT_MIN or aspect > LIGHT_ASPECT_MAX:
+                continue
+            fill = b.pixels() / float(area)
+            if fill < LIGHT_MIN_FILL:
+                continue
+            # 灯珠不应被画面边缘截断（截断色块多为背景）
+            if x <= 0 or y <= 0 or x + w >= CAM_W or y + h >= CAM_H:
+                continue
+            if LIGHT_BRIGHT_CHECK and not light_bright_check(img, r, color):
+                continue
+            if LIGHT_REQUIRE_HOUSING and not light_housing_check(img, r):
+                continue
+            score = b.pixels() * fill
+            if best is None or score > best[1]:
+                best = (color, score, b.pixels(), (x, y, w, h))
+    return best
+
+
+# ===========================================================================
+# 八、主程序：初始化
 # ===========================================================================
 lcd.init()
 sensor.reset(freq=24000000, dual_buff=1)
@@ -804,7 +991,7 @@ timer.start()
 load_templates()
 
 # ===========================================================================
-# 八、主程序：状态机与主循环
+# 九、主程序：状态机与主循环
 # ===========================================================================
 STATE_PATROL = 0      # 巡线，等待路标
 STATE_ACTION = 1      # 正在执行动作（持续发动作码）
@@ -828,9 +1015,19 @@ g_follow_y = 0
 g_follow_size = 0
 g_follow_rect = None
 g_last_print = 0
+# 交通灯状态（与路标动作状态机正交）
+g_light_hold = 0            # 1 = 因红灯停车保持（持续发 start=1）
+g_light_cls = None          # 最近检测到的灯色
+g_light_rect = None         # 最近检测到的灯珠框（LCD 显示用）
+g_light_score = 0.0
+g_light_confirm_cls = None
+g_light_confirm_n = 0
+g_light_last_seen = 0       # 最近一次看到灯的时间（用于灯丢失兜底）
 
 print("=== 路标识别模式启动：模板 %d 个 ===" % tpl_set.count())
 print("动作码: 0巡线 1停 2左转 3右转；掉头=保持2共%dms" % UTURN_MS)
+if TRAFFIC_LIGHT_ENABLE:
+    print("交通灯: 红→停车保持 start=1，绿→恢复 start=0，黄策略 YELLOW_POLICY=%d" % YELLOW_POLICY)
 
 
 def now_ms():
@@ -840,6 +1037,11 @@ def now_ms():
 def start_action(cls):
     """确认路标后进入动作状态。"""
     global g_state, g_action_code, g_action_class, g_action_ms, g_action_start, g_cooldown_start
+    if TRAFFIC_LIGHT_ENABLE and g_light_hold:
+        # 红灯停车期间不执行路标动作（路口乱转不安全；优先级见 README）
+        if PRINT_DEBUG:
+            print("红灯停车中，忽略路标动作 %s" % cls)
+        return
     act = ACTION_TABLE.get(cls)
     if act is None:
         return
@@ -878,7 +1080,69 @@ def update_state():
             print("冷却结束，恢复巡线")
     if g_state == STATE_ACTION:
         return g_action_code
+    # 巡线状态：红灯确认后持续发 start=1 停车，直到绿灯确认（或灯丢失超时兜底）
+    if TRAFFIC_LIGHT_ENABLE and g_light_hold:
+        return 1
     return 0
+
+
+def update_light_state(light):
+    """交通灯状态机（与路标动作正交）。
+
+    优先级（详见 README-交通灯模式.md）：
+      1. C50C 侧超声避障刹车（不经过本脚本）最高；
+      2. 路标动作 ACTION 执行中不响应交通灯（C50C 动作单位不可打断）；
+      3. 红灯确认 → start=1 停车保持；绿灯确认 → 恢复 start=0；
+      4. 黄灯按 YELLOW_POLICY（0=继续巡线 / 1=停车 / 2=忽略）；
+      5. 灯丢失超过 LIGHT_LOST_RESUME_MS 自动恢复巡线（防止一直停在原地）。
+    """
+    global g_light_hold, g_light_cls, g_light_rect, g_light_score
+    global g_light_confirm_cls, g_light_confirm_n, g_light_last_seen
+    now = now_ms()
+    if light is None:
+        g_light_cls = None
+        g_light_rect = None
+        g_light_confirm_cls = None
+        g_light_confirm_n = 0
+        if g_light_hold and g_state == STATE_PATROL and \
+                time.ticks_diff(now, g_light_last_seen) >= LIGHT_LOST_RESUME_MS:
+            g_light_hold = 0
+            print("交通灯丢失 %dms，自动恢复巡线（安全兜底）" % LIGHT_LOST_RESUME_MS)
+        return
+    cls = light[0]
+    g_light_cls = cls
+    g_light_score = light[1]
+    g_light_rect = light[3]
+    g_light_last_seen = now
+    if cls == g_light_confirm_cls:
+        g_light_confirm_n += 1
+    else:
+        g_light_confirm_cls = cls
+        g_light_confirm_n = 1
+    if g_light_confirm_n < LIGHT_CONFIRM_FRAMES:
+        return
+    if g_state != STATE_PATROL:
+        # 路标动作/冷却期间不响应交通灯
+        if PRINT_DEBUG and g_light_confirm_n == LIGHT_CONFIRM_FRAMES:
+            print("交通灯 %s 已确认，但路标动作中，按优先级忽略" % cls)
+        return
+    if cls == "RED":
+        if not g_light_hold:
+            g_light_hold = 1
+            print("确认红灯 → 停车保持 start=1（直到绿灯/灯丢失兜底）")
+    elif cls == "GREEN":
+        if g_light_hold:
+            g_light_hold = 0
+            print("确认绿灯 → 恢复巡线 start=0")
+    else:
+        if YELLOW_POLICY == 1:
+            if not g_light_hold:
+                g_light_hold = 1
+                print("确认黄灯（策略1）→ 停车保持 start=1")
+        elif YELLOW_POLICY == 0:
+            if g_light_confirm_n == LIGHT_CONFIRM_FRAMES:
+                print("确认黄灯（策略0）→ 继续巡线，仅显示警告")
+        # YELLOW_POLICY == 2：忽略黄灯
 
 
 def do_sign_detect(img):
@@ -959,9 +1223,27 @@ while True:
             g_follow_rect = None
 
         # -----------------------------------------------------------
-        # ③ 路标检测（每 SIGN_DETECT_INTERVAL 帧一次）+ 连续确认
+        # ③ 交通灯检测（每 LIGHT_DETECT_INTERVAL 帧一次；比路标更频繁，红灯要及时停）
         # -----------------------------------------------------------
-        if g_frame % SIGN_DETECT_INTERVAL == 0 and tpl_set.count() > 0:
+        if TRAFFIC_LIGHT_ENABLE and g_frame % LIGHT_DETECT_INTERVAL == 0:
+            try:
+                light = detect_traffic_light(img)
+            except Exception as e:
+                light = None
+                print("交通灯检测异常: %s" % e)
+            update_light_state(light)
+            if PRINT_DEBUG and light is not None:
+                print("交通灯: cls=%s px=%d score=%.1f rect=%s 保持=%d"
+                      % (light[0], light[2], light[1], str(light[3]),
+                         g_light_hold))
+
+        # -----------------------------------------------------------
+        # ④ 路标检测（每 SIGN_DETECT_INTERVAL 帧一次）+ 连续确认
+        #    —— 红灯停车期间 / 看到红灯时跳过（避免把红灯当路标、也避免闯红灯时乱转）；
+    #       绿灯/黄灯时路标识别照常工作（绿灯通行后仍可按路标转弯/掉头）
+        # -----------------------------------------------------------
+        if g_frame % SIGN_DETECT_INTERVAL == 0 and tpl_set.count() > 0 \
+                and not g_light_hold and g_light_cls != "RED":
             det = do_sign_detect(img)
             if det is None:
                 g_confirm_cls = None
@@ -990,9 +1272,13 @@ while True:
                              det[3]["n_glyph"], str(det[3]["tip"]), g_confirm_n))
         else:
             det = None
+            if g_light_hold:
+                # 红灯停车中：不累计路标确认（避免恢复巡线瞬间误触发）
+                g_confirm_cls = None
+                g_confirm_n = 0
 
         # -----------------------------------------------------------
-        # ④ LCD 叠加
+        # ⑤ LCD 叠加
         # -----------------------------------------------------------
         img.draw_rectangle(LINE_ROI, color=(255, 255, 255), thickness=1)
         img.draw_rectangle(SIGN_ROI, color=(80, 80, 80), thickness=1)
@@ -1018,14 +1304,34 @@ while True:
         elif g_state == STATE_COOLDOWN:
             state_txt = "COOL"
             state_col = (255, 255, 0)
+        elif g_light_hold:
+            state_txt = "RED:STOP"
+            state_col = (255, 0, 0)
         else:
             state_txt = "LINE"
             state_col = (0, 255, 0)
         img.draw_string(0, 18, state_txt, color=state_col, scale=LCD_FONT_SCALE)
         img.draw_string(0, 36, "size:%d" % g_follow_size, color=(255, 0, 255),
                         scale=LCD_FONT_SCALE)
+        # 交通灯：框 + 灯色/状态
+        if TRAFFIC_LIGHT_ENABLE:
+            if g_light_rect is not None:
+                img.draw_rectangle(g_light_rect, color=(0, 255, 255), thickness=2)
+            if g_light_cls is None:
+                light_txt = "L:-"
+                light_col = (160, 160, 160)
+            else:
+                light_txt = "L:%s %.1f" % (g_light_cls, g_light_score)
+                if g_light_cls == "RED":
+                    light_col = (255, 60, 60)
+                elif g_light_cls == "GREEN":
+                    light_col = (0, 255, 0)
+                else:
+                    light_col = (255, 255, 0)
+            img.draw_string(0, 54, light_txt, color=light_col,
+                            scale=LCD_FONT_SCALE)
         if tpl_set.count() == 0:
-            img.draw_string(0, 54, "NO TPL!", color=(255, 0, 0),
+            img.draw_string(0, 72, "NO TPL!", color=(255, 0, 0),
                             scale=LCD_FONT_SCALE)
         lcd.display(img)
 
