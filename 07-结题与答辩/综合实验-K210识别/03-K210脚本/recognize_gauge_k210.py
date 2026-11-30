@@ -78,25 +78,51 @@ QR_ENABLE = False               # 老师样例里不是真 QR 而是 AprilTag，
 QR_LENS_CORR = 1.8              # find_qrcodes 前做镜头畸变校正（例程常用 1.8）
 QR_SCAN_EVERY = 10
 
-# ---------------- 数字压力表：红色 7 段 LED 数码管（场景2 的 45% 单项） ----------------
-# 只在 RGB565 下工作；灰度模式下自动关闭。算法见 README-数字仪表读数.md。
+# ---------------- 数字仪表：eTM-3010 直流电源 红色 7 段 LED（场景2 的 45% 单项） ----------------
+# 实物：eTOMMENS eTM-3010，黑显示窗内 3 行红色 7 段 LED：
+#   第 1 行 电压 V（4.48 / 32.0 ...）、第 2 行 电流 A（2.92 / 10.1 ...）、
+#   第 3 行 功率 W（常见显示 OFF，7 段字母）
+# 算法见 README-数字仪表读数.md；PC 原型 02-原型验证/digital_meter_read.py。
+# 只在 RGB565 下工作；灰度模式下自动关闭。
 DIGITAL_ENABLE = True
 DIGITAL_REQUIRE_TAG = False     # True：只有看到 AprilTag（说明到了表位）才读数字表
-DIGITAL_SCAN_EVERY = 2          # 每 N 帧扫描一次数字表（省算力；稳定确认另有帧数）
-DIGITAL_ROI = None              # None=全幅；也可 (x, y, w, h) 限定搜索区
+DIGITAL_SCAN_EVERY = 2          # 每 N 帧扫描一次数字表（省算力）
+DIGITAL_ROI = None              # None=全幅；也可 (x, y, w, h) 限定搜索区（提速）
 DIGITAL_LAB_THRESH = (20, 95, 25, 127, 0, 90)
-                                # find_blobs 找红色 LED 的 LAB 阈值（L,A,B 上下限）
-                                # 红色 LED: L 较高、A 大正、B 中等正；蓝/黑面板 A≈0
-DIGITAL_MIN_H = 8               # 显示条最小高度（px）
-DIGITAL_MAX_DISPLAYS = 2        # 最多同时读几行数码管（A5 电源就有 2 行）
-DIGITAL_RATIO = 0.62            # 7 段管 单字宽/字高（估位数用）
-DIGITAL_COUNT = 4               # 位数：0=自动估；默认 4（老师参考图/数显压力表为 4 位，
-                                #   实测若为 3 位改成 3；固定位数比自动估更稳）
-DIGITAL_DP_POS = None           # 小数点位置：None=自动探测；-1=无小数点；k>=0=第 k 位后
+                                # 红 LED 的 LAB 阈值（L,A,B 上下限）
+DIGITAL_WINDOW_LAB_THRESH = (0, 32, -25, 25, -25, 25)
+                                # 黑显示窗的 LAB 阈值（L 很低、A/B 接近 0）
+DIGITAL_WINDOW_MIN_AREA = 0.004 # 显示窗最小面积 / 图像面积
+DIGITAL_WINDOW_FILL = 0.45      # 显示窗暗像素填充率下限
+DIGITAL_WINDOW_ASPECT = (0.25, 4.0)  # 显示窗 宽/高 范围
+DIGITAL_WINDOW_MAX = 2          # 最多尝试几个窗候选
+DIGITAL_WINDOW_RED_MIN = 6      # 窗内至少几个红 blob（排除二维码黑块）
+DIGITAL_ROW_GAP_FRAC = 0.35     # 红 blob 按 y 聚行：间隙 <= 该值*行高 视为同一行
+DIGITAL_CHAR_W_RATIO = 0.62     # 7 段管 单字宽/字高
+DIGITAL_CHAR_COUNT_MAX = 4      # 一行最多切几个字符（eTM 每行 2~3 个）
+DIGITAL_CHAR_COUNT = 3          # eTM-3010 实测：V/A/W 每行固定 3 字符（0=按行宽估）
+DIGITAL_CHAR_MIN_PIX = 0.04     # x run 最小宽度（相对字高），过滤 1~2px 噪声
+DIGITAL_CHAR_GAP_FRAC = 0.09    # （旧）字符间隙合并阈值；现用“位数先验”法
+DIGITAL_CHAR_SPLIT_RATIO = 1.35 # 组宽 > 该值*字宽 时按字宽等分（粘连字符）
+DIGITAL_ROW_TYPES = ('V', 'A', 'W')  # 行号（从上到下）-> 名称；''=该行不读
+DIGITAL_READ_ROWS = ('V', 'A', 'W')  # 要读/上报的行：老师现场指定只看某行时改这里
+DIGITAL_LETTER_ROWS = ('W',)    # 允许字母解码的行（W 行 OFF）
+DIGITAL_DP_POS = None           # 小数点位置：None=自动打分选位；-1=无；k>=0=第 k 位后
 DIGITAL_RED_FLOOR = 40          # 红度分数 red=R-max(G,B) 的 0 点
 DIGITAL_RED_SCALE = 110         # 红度分数满量程
-DIGITAL_SEG_MIN = 0.55          # 段点亮判据（探测点最大红度分数）
-DIGITAL_STABLE_FRAMES = 3       # 连续多少帧读到相同文本才确认（LCD 显示确认值）
+DIGITAL_SEG_MIN = 0.55          # 段点亮阈值（字高 >= 60px 时）
+DIGITAL_SEG_THR_TABLE = ((60, 0.55), (45, 0.52), (30, 0.48), (22, 0.44), (0, 0.40))
+                                # 段阈值随字高自适应（远距离/低分辨率放宽）
+DIGITAL_DP_RED_MIN = 95         # 小数点 blob 的红度下限
+DIGITAL_DP_BLOB_MAX = 0.32      # 小数点 blob 宽/高上限（相对字高）
+DIGITAL_DP_BLOB_MIN_PX = 3      # 小数点 blob 最小像素数
+DIGITAL_UPSCALE_ENABLE = True   # 字太小/行数不够时，把显示窗 ROI 放大再解一次
+DIGITAL_UPSCALE_CHAR_H = 30     # 行字高低于该值就放大
+DIGITAL_UPSCALE_FACTOR = 2      # 放大倍数
+DIGITAL_UPSCALE_MAX_W = 400     # 放大后 ROI 最大宽（内存限制）
+DIGITAL_UPSCALE_MAX_H = 320     # 放大后 ROI 最大高
+DIGITAL_STABLE_FRAMES = 3       # 连续多少帧读到相同结果才确认（LCD 显示确认值）
+DIGITAL_MAX_DISPLAYS = 3        # 最多同时显示几行
 
 # ---------------- 压力表：RGB565 下的灰度处理 ----------------
 GAUGE_GRAY_COPY = True          # RGB565 模式下，指针表检测先转一份灰度副本再跑
@@ -243,7 +269,8 @@ g_tag_hold = 0           # tag 显示保持计数（检测周期内偶尔漏检�
 g_qr_payload = ''        # 真二维码 payload（QR_ENABLE 时用）
 g_draw_rgb = False       # True=绘制前先转 RGB565 副本（灰度直绘失效时自动开启）
 
-g_digital_texts = []     # 本帧解出的数码管文本列表（按从上到下）
+g_digital_rows = []      # 本帧数字表结果（dict: row_name/text/value/bbox/char_h）
+g_digital_texts = []     # 本帧解出的行文本列表（如 'V=4.48'）
 g_digital_boxes = []     # 本帧数码管的 bbox 列表 [(x,y,w,h)]
 g_digital_confirmed = '' # 连续多帧一致的确认读数
 g_digital_hist = []      # 最近几次扫描的文本（稳定确认用）
@@ -513,30 +540,38 @@ def pick_circle(cands):
 
 # ============================================================================
 # ======================= 识别：7 段 LED 数字仪表 ============================
-# ============================================================================
-# 与 PC 原型 02-原型验证/digital_meter_read.py 同构：
-#   find_blobs(LAB 红色阈值) 找亮段 -> 二维包围盒聚类成显示条 -> 按位数假设
-#   （等分/右对齐）划数字位 -> 每个数字位在 7 段中心线上取探测点，用红度分数
-#   R-max(G,B) 判段是否点亮 -> 7 段码表解码 -> 小数点 -> 文本/数值。
-# 相比 PC 版简化：探测点更少（省 get_pixel），位数/小数点可用 CONFIG 写死。
+# eTM-3010 实拍标定版，与 02-原型验证/digital_meter_read.py 的 decode_rows_v2 同构：
+#   黑显示窗 find_blobs -> 窗内红 blob 按 y 聚行 -> 行内按“位数先验 K + 最小间隙
+#   合并”切字符 -> 每个字符在 7 段中心线上取 get_pixel 红度 -> 码表/字母表解码
+#   -> 小数点用“像素证据 + 间隙证据 + 量程合理性”打分选位。
+# 每行字符数会变（V 行 2~3 位+小数点），所以不能靠亮段 bbox 的间隙切位。
 
-# 7 段“探测点”（相对数字位 cell 的归一化 u,v）；单点采样（K210 省算力）
+# 7 段“探测点”（相对字符 bbox 的归一化 u,v）；d 只用左半避开右下角小数点
 DIG_SEG_PROBES = {
     'a': [(0.35, 0.07), (0.50, 0.07), (0.65, 0.07)],
     'b': [(0.84, 0.25), (0.84, 0.33), (0.84, 0.41), (0.90, 0.33)],
     'c': [(0.84, 0.59), (0.84, 0.67), (0.84, 0.75), (0.90, 0.67)],
-    'd': [(0.35, 0.93), (0.50, 0.93), (0.65, 0.93)],
-    'e': [(0.06, 0.59), (0.06, 0.67), (0.06, 0.75), (0.11, 0.67)],
-    'f': [(0.06, 0.25), (0.06, 0.33), (0.06, 0.41), (0.11, 0.33)],
+    'd': [(0.30, 0.93), (0.38, 0.93), (0.46, 0.93)],
+    'e': [(0.06, 0.59), (0.06, 0.67), (0.06, 0.75),
+          (0.11, 0.59), (0.11, 0.67), (0.11, 0.75), (0.17, 0.67)],
+    'f': [(0.06, 0.25), (0.06, 0.33), (0.06, 0.41),
+          (0.11, 0.25), (0.11, 0.33), (0.11, 0.41), (0.17, 0.33)],
     'g': [(0.42, 0.50), (0.50, 0.50), (0.58, 0.50)],
 }
 DIG_SEG_ORDER = ('a', 'b', 'c', 'd', 'e', 'f', 'g')
-DIG_DP_PROBES = [(0.86, 0.93), (0.94, 0.93), (0.90, 1.00)]
 DIG_SEG_CODE = {
     0x3F: '0', 0x06: '1', 0x5B: '2', 0x4F: '3', 0x66: '4',
     0x6D: '5', 0x7D: '6', 0x07: '7', 0x7F: '8', 0x6F: '9',
     0x40: '-', 0x00: ' ',
 }
+DIG_LETTER_CODE = {0x71: 'F', 0x75: 'F', 0x55: 'F', 0x73: 'P',
+                   0x77: 'A', 0x79: 'E', 0x38: 'L', 0x5E: 'd',
+                   0x76: 'H', 0x50: 'r', 0x54: 'n', 0x5C: 'o',
+                   0x39: 'C', 0x7C: 'b', 0x78: 't', 0x3E: 'U'}
+DIG_CODE_DIGIT = {}
+for _k in DIG_SEG_CODE:
+    if DIG_SEG_CODE[_k] not in (' ', '-', ''):
+        DIG_CODE_DIGIT[DIG_SEG_CODE[_k]] = _k
 
 
 def _rgb_red(img, x, y):
@@ -563,7 +598,7 @@ def _red_score(red):
 
 
 def _probe_score(img, x0, cw, y0, ch, probes):
-    """一组探测点的最大红度分数（[0,1]）。"""
+    """一组归一化探测点的最大红度分数（单点采样）。"""
     best = -1
     for (u, v) in probes:
         x = int(x0 + u * cw + 0.5)
@@ -574,132 +609,113 @@ def _probe_score(img, x0, cw, y0, ch, probes):
     return _red_score(best)
 
 
-def _digital_cluster(blobs, h):
-    """把 find_blobs 的亮段按二维包围盒距离聚成显示条（x/y 阈值不同）。"""
-    n = len(blobs)
-    parent = list(range(n))
-
-    def find(a):
-        while parent[a] != a:
-            parent[a] = parent[parent[a]]
-            a = parent[a]
-        return a
-
-    for i in range(n):
-        a = blobs[i]
-        for j in range(i + 1, n):
-            b = blobs[j]
-            hmax = a['h'] if a['h'] > b['h'] else b['h']
-            gx = (a['x'] if a['x'] > b['x'] else b['x']) - \
-                 (a['x'] + a['w'] if a['x'] + a['w'] < b['x'] + b['w']
-                  else b['x'] + b['w'])
-            gy = (a['y'] if a['y'] > b['y'] else b['y']) - \
-                 (a['y'] + a['h'] if a['y'] + a['h'] < b['y'] + b['h']
-                  else b['y'] + b['h'])
-            if gx <= 0.7 * hmax and gy <= 0.2 * hmax:
-                ra, rb = find(i), find(j)
-                if ra != rb:
-                    parent[rb] = ra
-    groups = {}
-    for i in range(n):
-        groups.setdefault(find(i), []).append(blobs[i])
-    rows = []
-    for g in groups.values():
-        x0 = min(b['x'] for b in g)
-        x1 = max(b['x'] + b['w'] for b in g)
-        y0 = min(b['y'] for b in g)
-        y1 = max(b['y'] + b['h'] for b in g)
-        w = x1 - x0
-        hh = y1 - y0
-        if hh < DIGITAL_MIN_H:
-            continue
-        if w < hh * 0.12:
-            continue
-        rows.append({'x': x0, 'y': y0, 'w': w, 'h': hh, 'blobs': g})
-    rows.sort(key=lambda r: r['y'])
-    return rows
-
-
-def digital_find_displays(img):
-    """find_blobs(LAB 红阈值) -> 显示条候选列表。"""
+def digital_find_red_blobs(img):
+    """find_blobs 找红色 LED 亮段（行/字符切分用）。"""
     try:
-        blobs = img.find_blobs([DIGITAL_LAB_THRESH],
-                               roi=DIGITAL_ROI,
+        blobs = img.find_blobs([DIGITAL_LAB_THRESH], roi=DIGITAL_ROI,
                                pixels_threshold=3, area_threshold=3,
                                merge=False, margin=0)
     except Exception as e:
-        print('digital find_blobs error:', e)
+        print('digital red find_blobs error:', e)
         return []
-    if not blobs:
-        return []
-    segs = []
+    out = []
     for b in blobs:
         x, y, w, h = b.rect()
         if w < 2 or h < 2:
             continue
-        segs.append({'x': x, 'y': y, 'w': w, 'h': h,
-                     'cx': b.cx(), 'cy': b.cy(), 'pixels': b.pixels()})
-    return _digital_cluster(segs, 0)[:DIGITAL_MAX_DISPLAYS]
+        out.append({'x': x, 'y': y, 'w': w, 'h': h,
+                    'x1': x + w, 'y1': y + h,
+                    'cx': b.cx(), 'cy': b.cy(), 'px': b.pixels()})
+    return out
 
 
-def digital_decode_cell(img, blobs, cx0, cx1, ry0, ry1, row_h):
-    """解一位数字（K210 简化版）：返回 (digit|None, dp, code)。"""
-    # 该 cell 内的 blob 用来估“局部 y 范围”（容忍斜拍导致各数字基线不同）
-    in_cell = []
-    for b in blobs:
-        if cx0 - 1 <= b['cx'] < cx1 + 1:
-            in_cell.append(b)
-    if not in_cell:
-        return ' ', False, 0
-    # 局部 y 范围只统计“数字笔画”级别的 blob（高度 > 0.25*字高），
-    # 否则小数点(小方点)会把 y 范围拉长，后续 v 归一化就偏了。
-    tall = [b for b in in_cell if b['h'] > 0.25 * row_h or b['w'] > 0.25 * row_h]
-    if not tall:
-        tall = in_cell
-    ly0 = min(b['y'] for b in tall)
-    ly1 = max(b['y'] + b['h'] for b in tall)
-    # 窄数字位特判 = "1"（只有右竖段，宽度远小于字高）
-    gw = max(b['x'] + b['w'] for b in in_cell) - min(b['x'] for b in in_cell)
-    gh = ly1 - ly0
-    if gh > 0.5 * row_h and gw < 0.30 * gh:
-        return '1', False, DIG_SEG_CODE_REV['1']
-    cw = float(cx1 - cx0)
-    ch = float(ly1 - ly0)
-    if ch < 0.4 * row_h:
-        return None, False, 0
-    code = 0
-    for i, name in enumerate(DIG_SEG_ORDER):
-        sc = _probe_score(img, cx0, cw, ly0, ch, DIG_SEG_PROBES[name])
-        if sc >= DIGITAL_SEG_MIN:
-            code |= (1 << i)
-    digit = DIG_SEG_CODE.get(code)
-    # 小数点：红度分数 + 左右邻域校验（邻域是数字笔画时不算 DP）
-    dp_sc = _probe_score(img, cx0, cw, ly0, ch, DIG_DP_PROBES)
-    dp = dp_sc >= DIGITAL_SEG_MIN
-    return digit, dp, code
-
-
-DIG_SEG_CODE_REV = dict((v, k) for k, v in DIG_SEG_CODE.items())
-
-
-def _digital_x_runs(row):
-    """用 blob 的 x 区间重建“列占用”，返回连续覆盖的 x 区间列表。
-
-    find_blobs 的每个亮段都带 bbox；把它们的 x 区间投影到一条轴上并合并，
-    就近似得到像素级投影——同一数字位的笔画在 x 上连成一段，数字位之间
-    有间隙。这样即使 "1" 这种窄数字位把整个显示条 bbox 拉偏，也能正确分位。
-    """
-    if not row['blobs']:
+def digital_find_windows(img, red_blobs):
+    """找黑色显示窗（暗 LAB 大块 + 窗内有红 LED）。"""
+    try:
+        blobs = img.find_blobs([DIGITAL_WINDOW_LAB_THRESH], roi=DIGITAL_ROI,
+                               pixels_threshold=200, area_threshold=200,
+                               merge=False, margin=0)
+    except Exception as e:
+        print('digital window find_blobs error:', e)
         return []
-    x0 = row['x']
-    x1 = row['x'] + row['w']
+    img_area = float(W * H)
+    wins = []
+    for b in blobs:
+        x, y, w, h = b.rect()
+        if w <= 3 or h <= 3:
+            continue
+        if w * h < DIGITAL_WINDOW_MIN_AREA * img_area:
+            continue
+        asp = w / float(h)
+        if asp < DIGITAL_WINDOW_ASPECT[0] or asp > DIGITAL_WINDOW_ASPECT[1]:
+            continue
+        if b.pixels() < DIGITAL_WINDOW_FILL * w * h:
+            continue
+        cnt = 0
+        for rb in red_blobs:
+            if x <= rb['cx'] < x + w and y <= rb['cy'] < y + h:
+                cnt += 1
+        if cnt < DIGITAL_WINDOW_RED_MIN:
+            continue
+        wins.append({'x': x, 'y': y, 'w': w, 'h': h,
+                     'x1': x + w, 'y1': y + h, 'red': cnt})
+    wins.sort(key=lambda d: -d['red'])
+    if len(wins) > DIGITAL_WINDOW_MAX:
+        wins = wins[:DIGITAL_WINDOW_MAX]
+    return wins
+
+
+def _blobs_in_box(blobs, x0, y0, x1, y1):
+    out = []
+    for b in blobs:
+        if b['cx'] >= x0 and b['cx'] < x1 and b['cy'] >= y0 and b['cy'] < y1:
+            out.append(b)
+    return out
+
+
+def digital_rows(red_blobs, win):
+    """窗内红 blob 按 y 聚行。返回 [{'y','y1','h','x','x1','blobs'}]。"""
+    inside = _blobs_in_box(red_blobs, win['x'], win['y'], win['x1'], win['y1'])
+    inside.sort(key=lambda b: b['y'])
+    rows = []
+    for b in inside:
+        placed = False
+        for row in rows:
+            hmax = b['h'] if b['h'] > row['h'] else row['h']
+            if b['y'] <= row['y1'] + DIGITAL_ROW_GAP_FRAC * hmax:
+                row['blobs'].append(b)
+                if b['y1'] > row['y1']:
+                    row['y1'] = b['y1']
+                if b['y'] < row['y']:
+                    row['y'] = b['y']
+                if b['x'] < row['x']:
+                    row['x'] = b['x']
+                if b['x1'] > row['x1']:
+                    row['x1'] = b['x1']
+                row['h'] = row['y1'] - row['y']
+                placed = True
+                break
+        if not placed:
+            rows.append({'y': b['y'], 'y1': b['y1'], 'h': b['h'],
+                         'x': b['x'], 'x1': b['x1'], 'blobs': [b]})
+    out = []
+    for row in rows:
+        if row['h'] < 4:
+            continue
+        out.append(row)
+    out.sort(key=lambda r: r['y'])
+    return out
+
+
+def _digital_x_runs(blobs, x0, x1):
+    """用 blob 的 x 区间重建“列占用”，返回连续覆盖的 x 区间列表。"""
     ncol = x1 - x0 + 1
     if ncol <= 0:
         return []
     cov = bytearray(ncol)
-    for b in row['blobs']:
+    for b in blobs:
         a = b['x'] - x0
-        c = b['x'] + b['w'] - x0
+        c = b['x1'] - x0
         if a < 0:
             a = 0
         if c > ncol:
@@ -713,208 +729,443 @@ def _digital_x_runs(row):
             j = i
             while j < ncol and cov[j]:
                 j += 1
-            runs.append((x0 + i, x0 + j))
+            runs.append([x0 + i, x0 + j])
             i = j
         else:
             i += 1
     return runs
 
 
-def _digital_estimate_pitch(runs, n, h):
-    """用 run 右边缘的“等差序列”估数字节距（更稳）。
+def _merge_runs_to_k(runs, k):
+    """反复合并“间隙最小”的两个 run，直到 run 数 <= k。"""
+    runs = list(runs)
+    while len(runs) > k:
+        best_i = -1
+        best_gap = None
+        for i in range(len(runs) - 1):
+            gap = runs[i + 1][0] - runs[i][1]
+            if best_gap is None or gap < best_gap:
+                best_gap = gap
+                best_i = i
+        if best_i < 0:
+            break
+        runs[best_i] = [runs[best_i][0], runs[best_i + 1][1]]
+        del runs[best_i + 1]
+    return runs
 
-    7 段模块每个数字位最右端都有一段亮笔画（1/3/7 也有右侧端点），所以数字位
-    右边缘在 x 上构成等差数列，公差 = 数字节距（字宽+间隙）。真实拍照时一个
-    数字位会拆成 2~3 个 run，不能直接数 run；这里在 run 右边缘里搜索“长度 n、
-    间距 p、误差 <=2px”的等差数列，取匹配最好/跨度最大的那个。
+
+def digital_row_chars(red_blobs, row):
+    """行内切字符：位数先验 K（行宽/字宽） + 最小间隙合并 + 粘连组等分。
+
+    返回 (chars, char_w_est)；chars=[{'x','x1','y','y1','blobs'}]
     """
-    edges = sorted(set([r[1] for r in runs]))
-    if len(edges) < n:
-        return None
-    p_lo = int(0.50 * h)
-    p_hi = int(1.15 * h)
-    if p_lo < 3:
-        p_lo = 3
-    best = None    # (score, p, start_x)
-    for i in range(len(edges)):
-        for p in range(p_lo, p_hi + 1):
-            x0 = edges[i]
-            score = 0
-            for k in range(n):
-                target = x0 + k * p
-                ok = False
-                for e in edges:
-                    if abs(e - target) <= 2:
-                        ok = True
-                        break
-                if ok:
-                    score += 1
-            if score < n:
+    row_h = float(row['h'])
+    char_w = DIGITAL_CHAR_W_RATIO * row_h
+    if char_w <= 2.0:
+        return [], 0.0
+    if DIGITAL_CHAR_COUNT > 0:
+        k_est = DIGITAL_CHAR_COUNT
+    else:
+        extent = row['x1'] - row['x']
+        k_est = int((extent / char_w + 0.16) / 1.16 + 0.5)
+        if k_est < 1:
+            k_est = 1
+        if k_est > DIGITAL_CHAR_COUNT_MAX:
+            k_est = DIGITAL_CHAR_COUNT_MAX
+    runs = _digital_x_runs(row['blobs'], row['x'], row['x1'])
+    min_w = DIGITAL_CHAR_MIN_PIX * row_h
+    if min_w < 2.0:
+        min_w = 2.0
+    runs = [r for r in runs if (r[1] - r[0]) >= min_w]
+    if not runs:
+        return [], char_w
+    runs = _merge_runs_to_k(runs, k_est)
+    chars = []
+    for (a, b) in runs:
+        gw = b - a
+        nsplit = 1
+        if gw > DIGITAL_CHAR_SPLIT_RATIO * char_w:
+            nsplit = int(gw / char_w + 0.5)
+        if nsplit < 1:
+            nsplit = 1
+        if nsplit > 3:
+            nsplit = 3
+        step = gw / float(nsplit)
+        for kk in range(nsplit):
+            sx0 = int(a + kk * step + 0.5)
+            sx1 = int(a + (kk + 1) * step + 0.5)
+            if sx1 <= sx0:
                 continue
-            span = x0 + (n - 1) * p
-            if best is None or score > best[0] or (score == best[0] and span > best[3]):
-                best = (score, p, x0, span)
-    if best is None:
-        return None
-    return (best[1], best[2] + (n - 1) * best[1])
+            bl = [x for x in row['blobs'] if x['cx'] >= sx0 and x['cx'] < sx1]
+            if not bl:
+                continue
+            y0 = min(x['y'] for x in bl)
+            y1 = max(x['y1'] for x in bl)
+            chars.append({'x': sx0, 'x1': sx1, 'y': y0, 'y1': y1, 'blobs': bl})
+    return chars, char_w
 
 
-def _digital_cells_from_runs(runs, n, h, x1=None):
-    """用 run / 节距推数字位 cell；失败返回 (None, [])。
+def _digital_char_y(ch, row_h):
+    """字符的局部 y 范围：7 段字符按“基线对齐”（底边 + 整行高），字母用行范围。
 
-    优先用“节距 + 右边缘”锚定：7 段模块每个数字位最右端都有亮笔画，数字位
-    右边缘近似等差，各种数字图案（1/3/7 内缩、笔画分裂）都不影响；
-    节距估不出来时退回“宽 run 中点”法（数字位之间有清晰暗缝的简单情况）。
+    '4' 这类没有 a 段的字符顶部从 f 段开始，若直接用自己的 y 范围归一化，
+    g/d 段探测点会整体偏移；7 段管各字符是底边对齐的，所以用底边 + 行高。
     """
-    wide = []
-    narrow = []
-    for r in runs:
-        if (r[1] - r[0]) >= 0.12 * h:
-            wide.append(r)
-        else:
-            narrow.append(r)
-    cells = None
-    dp_flags = [False] * n
-    est = _digital_estimate_pitch(runs, n, h)
-    if est is not None:
-        pitch, x_end = est
-        cw = pitch * 0.86
-        cells = []
-        for k in range(n):
-            rx1 = x_end - (n - 1 - k) * pitch
-            cells.append((rx1 - cw, rx1))
-    elif len(wide) == n:
-        cells = []
-        for k in range(n):
-            rx0 = wide[k][0]
-            rx1 = wide[k][1]
-            if k > 0:
-                cx0 = (wide[k - 1][1] + rx0) / 2.0
-            else:
-                cx0 = rx0 - 0.08 * h
-            if k < n - 1:
-                cx1 = (rx1 + wide[k + 1][0]) / 2.0
-            else:
-                cx1 = rx1 + 0.08 * h
-            cells.append((cx0, cx1))
+    y0 = ch['y']
+    y1 = ch['y1']
+    if (y1 - y0) < 0.80 * row_h:
+        return ch['row_y'], ch['row_y1']
+    ny0 = y1 - int(row_h + 0.5)
+    if ny0 < 0:
+        ny0 = 0
+    if y1 - ny0 < 0.6 * row_h:
+        return ch['row_y'], ch['row_y1']
+    return ny0, y1
+
+
+def digital_decode_char(img, ch, row, seg_thr, row_name):
+    """解一个字符：返回 (digit/letter/None, code)。"""
+    row_h = float(row['h'])
+    y0, y1 = _digital_char_y(ch, row_h)
+    x0 = ch['x']
+    x1 = ch['x1']
+    # 水平归一化收缩到“亮 blob 实际范围”：字符 bbox 可能带暗光晕 padding，
+    # 直接用 bbox 宽度会让右竖段(b/c)探测点落到光晕上（PC 版同样处理）。
+    bx0 = x1
+    bx1 = x0
+    for b in ch['blobs']:
+        if b['x'] < bx0:
+            bx0 = b['x']
+        if b['x1'] > bx1:
+            bx1 = b['x1']
+    if bx1 > bx0 and (bx1 - bx0) >= 0.5 * (x1 - x0):
+        x0 = bx0
+        x1 = bx1
+    cw = float(x1 - x0)
+    chh = float(y1 - y0)
+    if cw < 2.0 or chh < 2.0:
+        return None, 0
+    # 窄 "1"：字宽 < 0.45 倍字高且高度 > 0.5 倍行高
+    gw = 0
+    for b in ch['blobs']:
+        pass
+    if ch['blobs']:
+        gw = ch['x1'] - ch['x']
+    if gw < 0.45 * chh and (y1 - y0) > 0.5 * row_h:
+        return '1', 0x06
+    code = 0
+    for i, name in enumerate(DIG_SEG_ORDER):
+        sc = _probe_score(img, x0, cw, y0, chh, DIG_SEG_PROBES[name])
+        if sc >= seg_thr:
+            code |= (1 << i)
+    ch_code = DIG_SEG_CODE.get(code)
+    if ch_code is not None and ch_code != ' ':
+        return ch_code, code
+    letter = None
+    if row_name in DIGITAL_LETTER_ROWS:
+        letter = DIG_LETTER_CODE.get(code)
+    if letter is not None:
+        return letter, code
+    return None, code
+
+
+def _digit_plausible(text, row_name):
+    """量程合理性（eTM-3010：V 0~32V、A 0~10A；前导零排除）。"""
+    try:
+        v = float(text)
+    except ValueError:
+        return False
+    if row_name == 'V':
+        if v < 0.0 or v > 32.5:
+            return False
+    elif row_name == 'A':
+        if v < 0.0 or v > 10.5:
+            return False
     else:
-        return None, []
-    for (nx0, nx1) in narrow:
-        nmid = (nx0 + nx1) / 2.0
-        for k in range(n - 1):
-            if cells[k][1] - 0.06 * h <= nmid <= cells[k + 1][0] + 0.06 * h:
-                dp_flags[k] = True
-    return cells, dp_flags
+        if v < 0.0 or v > 9999.0:
+            return False
+    if '.' in text:
+        ip = text.split('.')[0]
+        if len(ip) > 1 and ip[0] == '0':
+            return False
+    return True
 
 
-def _digital_decode_with_n(img, row, n, anchor):
-    """按给定位数 + 网格锚定方式解一条显示；失败返回 None。
-
-    优先用 blob 的 x 投影 run 锚定数字位（对齐 PC 版流程）；run 数不等时
-    再退回等分 / 右对齐。
-    """
-    x0 = row['x']
-    x1 = row['x'] + row['w']
-    y0 = row['y']
-    y1 = row['y'] + row['h']
-    h = float(row['h'])
-    cells, dp_flags = _digital_cells_from_runs(_digital_x_runs(row), n, h, x1)
-    used_runs = cells is not None
-    if not used_runs:
-        if anchor == 'right':
-            cw = DIGITAL_RATIO * h
-            pitch = cw * 1.16
-            cells = []
-            for k in range(n):
-                rx1 = x1 - (n - 1 - k) * pitch
-                cells.append((rx1 - cw, rx1))
-        else:
-            cw = (x1 - x0) / float(n)
-            cells = [(x0 + k * cw, x0 + (k + 1) * cw) for k in range(n)]
-        dp_flags = [False] * n
-    digits = []
-    dp_after = []
-    for k in range(n):
-        d, dp, code = digital_decode_cell(img, row['blobs'], cells[k][0],
-                                          cells[k][1], y0, y1, h)
-        if d is None:
-            return None
-        digits.append(d)
-        if used_runs and dp_flags[k]:
-            dp = True
-        if DIGITAL_DP_POS is not None:
-            dp = (k == DIGITAL_DP_POS)
-        dp_after.append(dp)
-    non_blank = 0
-    for d in digits:
-        if d != ' ':
-            non_blank += 1
-    if n > 1 and non_blank < 2:
-        return None
-    text = ''
-    for k in range(n):
-        text += digits[k]
-        if dp_after[k] and k < n - 1:
-            text += '.'
-    text = text.strip()
-    if not text or '.' in text[-1:]:
-        return None
-    # 文本长度合理范围（数字表一般 1~6 个字符，含小数点）
-    if len(text) < 1 or len(text) > 6:
-        return None
-    return {'text': text, 'digit_count': n, 'anchor': anchor}
+def _dp_blob_evidence(red_blobs, row, chars, char_w):
+    """用红 blob 里的小块（小数点）算每位后的“像素证据”（0~1）。"""
+    row_h = float(row['h'])
+    max_sz = DIGITAL_DP_BLOB_MAX * row_h
+    expected = (0.20 * char_w) * (0.18 * row_h)
+    if expected < 4.0:
+        expected = 4.0
+    ev = []
+    for k in range(len(chars) - 1):
+        xa = int(chars[k]['x1'] - 0.45 * char_w)
+        xb = int(chars[k]['x1'] + 0.60 * char_w)
+        ya = int(row['y'] + 0.68 * row_h)
+        yb = row['y1']
+        best = 0.0
+        for b in red_blobs:
+            if b['cx'] < xa or b['cx'] > xb:
+                continue
+            if b['cy'] < ya or b['cy'] > yb:
+                continue
+            if b['w'] > max_sz or b['h'] > max_sz:
+                continue
+            if b['w'] < 2 or b['h'] < 2:
+                continue
+            # 小数点近似方形；底横段(d)被条带截断后是“扁条”，用长宽比排除
+            asp = b['w'] / float(b['h'])
+            if asp < 0.55 or asp > 1.90:
+                continue
+            # 贴行底部条带顶边的不是小数点（是竖笔画被截断）
+            if b['y'] <= ya + 1:
+                continue
+            area = float(b['w'] * b['h'])
+            if area > best:
+                best = area
+        v = best / expected
+        if v > 1.0:
+            v = 1.0
+        ev.append(v)
+    return ev
 
 
-def digital_decode_display(img, row):
-    """解一条显示：多假设（位数 N/±1 × 等分/右对齐）取第一个成功结果。"""
-    h = float(row['h'])
-    if DIGITAL_COUNT and DIGITAL_COUNT > 0:
-        trials = [(DIGITAL_COUNT, 'equal'), (DIGITAL_COUNT, 'right')]
-    else:
-        base = int(round(row['w'] / (DIGITAL_RATIO * h)))
-        if base < 1:
-            base = 1
-        if base > 5:
-            base = 5
-        trials = [(base, 'equal'), (base, 'right'),
-                  (base + 1, 'equal'), (base + 1, 'right'),
-                  (base - 1, 'equal')]
-    for (n, anchor) in trials:
-        if n < 1 or n > 6:
-            continue
-        r = _digital_decode_with_n(img, row, n, anchor)
-        if r is not None:
-            return r
-    return None
+def _dp_gap_evidence(chars, char_w):
+    ev = []
+    for k in range(len(chars) - 1):
+        gap = (chars[k + 1]['x'] - chars[k]['x1']) / char_w
+        v = (gap - 0.18) / 0.45
+        if v < 0.0:
+            v = 0.0
+        if v > 1.0:
+            v = 1.0
+        ev.append(v)
+    return ev
 
 
-def digital_scan(img):
-    """一帧数字仪表识别：返回 [(text, bbox), ...]（按从上到下）。"""
+def digital_choose_dp(red_blobs, row, chars, char_w, digits, row_name):
+    """选小数点位置：像素证据 + 间隙证据 + 量程合理性 打分。"""
+    k = len(digits)
+    if k <= 1:
+        text = ''.join(digits)
+        try:
+            return [False], text, float(text)
+        except ValueError:
+            return [False], text, None
+    pix = _dp_blob_evidence(red_blobs, row, chars, char_w)
+    gap = _dp_gap_evidence(chars, char_w)
+    best = None
+    for idx in range(k - 1):
+        text = ''
+        for j in range(k):
+            text += digits[j]
+            if j == idx:
+                text += '.'
+        plausible = _digit_plausible(text, row_name)
+        score = 2.0 * pix[idx] + 1.5 * gap[idx] + (3.0 if plausible else 0.0)
+        if best is None or score > best[0]:
+            best = (score, idx, text, plausible)
+    idx = best[1]
+    text = best[2]
+    dp_after = [False] * k
+    dp_after[idx] = True
+    value = None
+    if best[3]:
+        try:
+            value = float(text)
+        except ValueError:
+            value = None
+    return dp_after, text, value
+
+
+def _normalize_letter_text(text):
+    """W 行状态字母归一化（7 段 F 可能被解成 P）。"""
+    if not text:
+        return text
+    t = text
+    if len(t) >= 2 and (t[0] == 'O' or t[0] == '0'):
+        tail = t[1:].replace('P', 'F')
+        ok = True
+        for c in tail:
+            if c not in ('F', 'O', 'E'):
+                ok = False
+                break
+        if ok and tail:
+            return 'O' + tail
+    return t
+
+
+def digital_decode_window(img, win, red_blobs, read_rows):
+    """解一个显示窗；返回 [{'row_name','text','value','bbox','char_h','upscaled'}]。"""
+    rows = digital_rows(red_blobs, win)
+    if not rows:
+        return []
     out = []
-    if not DIGITAL_ENABLE:
-        return out
-    rows = digital_find_displays(img)
-    for row in rows:
-        r = digital_decode_display(img, row)
-        if r is None:
+    for ri in range(len(rows)):
+        if ri >= len(DIGITAL_ROW_TYPES):
+            break
+        row_name = DIGITAL_ROW_TYPES[ri]
+        if row_name == '' or row_name not in read_rows:
             continue
-        out.append((r['text'], (row['x'], row['y'], row['w'], row['h'])))
+        row = rows[ri]
+        chars, char_w = digital_row_chars(red_blobs, row)
+        if not chars:
+            continue
+        row_h = float(row['h'])
+        seg_thr = DIGITAL_SEG_MIN
+        for (min_h, thr) in DIGITAL_SEG_THR_TABLE:
+            if row_h >= min_h:
+                seg_thr = thr
+                break
+        digits = []
+        codes = []
+        n_letter = 0
+        failed = False
+        for ch in chars:
+            ch['row_y'] = row['y']
+            ch['row_y1'] = row['y1']
+            d, code = digital_decode_char(img, ch, row, seg_thr, row_name)
+            if d is None:
+                failed = True
+                break
+            if not d.isdigit():
+                n_letter += 1
+            digits.append(d)
+            codes.append(code)
+        if failed or not digits:
+            continue
+        if n_letter > 0:
+            dp_after = [False] * len(digits)
+            text = ''.join(digits)
+            text = text.replace('0', 'O')
+            text = _normalize_letter_text(text)
+            value = None
+        else:
+            dp_after, text, value = digital_choose_dp(red_blobs, row, chars,
+                                                      char_w, digits, row_name)
+        text = text.strip()
+        if not text or len(text) > 6:
+            continue
+        out.append({'row_name': row_name, 'text': text, 'value': value,
+                    'bbox': (int(row['x']), int(row['y']),
+                             int(row['x1'] - row['x']), int(row['y1'] - row['y'])),
+                    'char_h': row['h'], 'upscaled': 1})
     return out
 
 
+def _digital_upscale(img, win, factor):
+    """把显示窗 ROI 放大 factor 倍（K210: image.copy(roi, x_scale, y_scale)）。"""
+    if factor <= 1 or not DIGITAL_UPSCALE_ENABLE:
+        return None
+    x0 = win['x']
+    y0 = win['y']
+    w = win['w']
+    h = win['h']
+    if x0 < 0:
+        x0 = 0
+    if y0 < 0:
+        y0 = 0
+    if x0 + w > W:
+        w = W - x0
+    if y0 + h > H:
+        h = H - y0
+    if w < 8 or h < 8:
+        return None
+    if w * factor > DIGITAL_UPSCALE_MAX_W or h * factor > DIGITAL_UPSCALE_MAX_H:
+        return None
+    try:
+        up = img.copy(roi=(x0, y0, w, h), x_scale=factor, y_scale=factor)
+    except Exception as e:
+        print('digital upscale error:', e)
+        return None
+    return up
+
+
+def digital_find_rows(img):
+    """数字表识别：返回 [{'row_name','text','value','bbox','char_h'}]。"""
+    red_blobs = digital_find_red_blobs(img)
+    if not red_blobs:
+        return []
+    wins = digital_find_windows(img, red_blobs)
+    read_rows = DIGITAL_READ_ROWS
+    for win in wins:
+        res = digital_decode_window(img, win, red_blobs, read_rows)
+        rows0 = digital_rows(red_blobs, win)
+        max_h = 0
+        for r in rows0:
+            if r['h'] > max_h:
+                max_h = r['h']
+        want = len(rows0)
+        if want > len(read_rows):
+            want = len(read_rows)
+        need_up = (max_h > 0 and max_h < DIGITAL_UPSCALE_CHAR_H) or len(res) < want
+        if need_up:
+            up = _digital_upscale(img, win, DIGITAL_UPSCALE_FACTOR)
+            if up is not None:
+                up_red = digital_find_red_blobs(up)
+                if up_red:
+                    up_w = up.width()
+                    up_h = up.height()
+                    # 窗内所有红 blob 的 bbox 并集作为放大图里的“窗”
+                    x0 = W
+                    y0 = H
+                    x1 = 0
+                    y1 = 0
+                    for b in up_red:
+                        if b['x'] < x0:
+                            x0 = b['x']
+                        if b['y'] < y0:
+                            y0 = b['y']
+                        if b['x1'] > x1:
+                            x1 = b['x1']
+                        if b['y1'] > y1:
+                            y1 = b['y1']
+                    if x1 > x0 and y1 > y0:
+                        win2 = {'x': 0, 'y': 0, 'w': up_w, 'h': up_h,
+                                'x1': up_w, 'y1': up_h}
+                        res2 = digital_decode_window(up, win2, up_red, read_rows)
+                        if len(res2) > len(res):
+                            # 坐标缩回原图
+                            for r in res2:
+                                bx, by, bw, bh = r['bbox']
+                                r['bbox'] = (win['x'] + int(bx / float(DIGITAL_UPSCALE_FACTOR) + 0.5),
+                                             win['y'] + int(by / float(DIGITAL_UPSCALE_FACTOR) + 0.5),
+                                             int(bw / float(DIGITAL_UPSCALE_FACTOR) + 0.5),
+                                             int(bh / float(DIGITAL_UPSCALE_FACTOR) + 0.5))
+                                r['char_h'] = int(r['char_h'] / float(DIGITAL_UPSCALE_FACTOR) + 0.5)
+                                r['upscaled'] = DIGITAL_UPSCALE_FACTOR
+                            return res2
+        if res:
+            return res
+    return []
+
+
+def digital_scan(img):
+    """一帧数字表识别（返回结果列表；供 digital_update 使用）。"""
+    if not DIGITAL_ENABLE:
+        return []
+    res = digital_find_rows(img)
+    if len(res) > DIGITAL_MAX_DISPLAYS:
+        res = res[:DIGITAL_MAX_DISPLAYS]
+    return res
+
+
 def digital_update(img):
-    """更新数字表状态（多次一致才确认）。"""
-    global g_digital_texts, g_digital_boxes, g_digital_confirmed
-    global g_digital_hist, g_digital_value
+    """更新数字表状态（整组结果连续多帧一致才确认）。"""
+    global g_digital_rows, g_digital_confirmed, g_digital_hist
+    global g_digital_value, g_digital_texts, g_digital_boxes
     if DIGITAL_REQUIRE_TAG and not g_tag_list:
         return
     res = digital_scan(img)
-    g_digital_texts = [t for (t, b) in res]
-    g_digital_boxes = [b for (t, b) in res]
-    if not g_digital_texts:
+    g_digital_rows = res
+    g_digital_texts = [r['row_name'] + '=' + r['text'] for r in res]
+    g_digital_boxes = [r['bbox'] for r in res]
+    if not res:
         g_digital_hist = []
         return
-    g_digital_hist.append(g_digital_texts[0])
+    key = ' '.join(g_digital_texts)
+    g_digital_hist.append(key)
     while len(g_digital_hist) > DIGITAL_STABLE_FRAMES:
         g_digital_hist.pop(0)
     if len(g_digital_hist) >= DIGITAL_STABLE_FRAMES:
@@ -924,14 +1175,19 @@ def digital_update(img):
                 same = False
                 break
         if same:
-            g_digital_confirmed = g_digital_hist[0]
-            try:
-                g_digital_value = float(g_digital_confirmed)
-            except ValueError:
-                g_digital_value = None
+            g_digital_confirmed = ' '.join(g_digital_texts)
+            g_digital_value = None
+            for r in res:
+                if r['row_name'] == 'V' and r['value'] is not None:
+                    g_digital_value = r['value']
+                    break
+            if g_digital_value is None:
+                for r in res:
+                    if r['value'] is not None:
+                        g_digital_value = r['value']
+                        break
 
 
-# ============================================================================
 # ============================ 识别：指针角度 ================================
 # ============================================================================
 def _solve3(a, b):
@@ -1438,19 +1694,25 @@ def _draw_core(img, gauge_res, tag_list, line_info, fps):
     if tag_list:
         img.draw_string(2, 48, 'TAG id=%d' % tag_list[0][0],
                         color=(255, 0, 255), scale=2)
-    # ---- 数字仪表：显示条框 + 读数大字 ----
+    # ---- 数字仪表（eTM-3010）：每行框 + 行名读数；大字显示 'V=4.48 A=2.92 W=OFF' ----
     for i in range(len(g_digital_boxes)):
         bx = g_digital_boxes[i]
         img.draw_rectangle(bx, color=(255, 128, 0), thickness=2)
         if i < len(g_digital_texts):
-            img.draw_string(bx[0], bx[1] - 12, 'D%d=%s' % (i + 1, g_digital_texts[i]),
+            img.draw_string(bx[0], bx[1] - 12, g_digital_texts[i],
                             color=(255, 128, 0), scale=1)
+    dig_txt = ''
     if g_digital_confirmed:
-        img.draw_string(2, 92, 'D=%s' % g_digital_confirmed,
-                        color=(255, 128, 0), scale=2)
+        dig_txt = g_digital_confirmed
     elif g_digital_texts:
-        img.draw_string(2, 92, 'D~%s' % g_digital_texts[0],
-                        color=(160, 90, 0), scale=2)
+        dig_txt = '~' + ' '.join(g_digital_texts)
+    if dig_txt:
+        dsc = 2
+        if len(dig_txt) > 13:
+            dsc = 1
+        img.draw_string(2, 86, dig_txt,
+                        color=(255, 128, 0) if g_digital_confirmed else (160, 90, 0),
+                        scale=dsc)
 
     # ---- 真二维码 payload（QR_ENABLE 时） ----
     if g_qr_payload:
@@ -1569,15 +1831,18 @@ def main():
         print('[DIG] [!] USE_GRAYSCALE=True：红色 7 段 LED 在灰度图里很暗，'
               '数字表功能已自动关闭（改用 RGB565 才能读数字表）')
     if DIGITAL_ENABLE:
-        print('[DIG] 7段LED数字表: LAB阈值=%s 每 %d 帧扫描, 稳定 %d 帧, '
-              '位数=%s, 小数点=%s, 最多 %d 行'
-              % (str(DIGITAL_LAB_THRESH), DIGITAL_SCAN_EVERY,
-                 DIGITAL_STABLE_FRAMES,
-                 DIGITAL_COUNT if DIGITAL_COUNT > 0 else '自动',
-                 DIGITAL_DP_POS if DIGITAL_DP_POS is not None else '自动',
-                 DIGITAL_MAX_DISPLAYS))
-        print('[DIG] 每帧 get_pixel 预算: 指针扫描 1584 + 圆心精修 208 + '
-              '表盘校验 32 + 数字表 ~108/帧(每%d帧扫一次) < 2000' % DIGITAL_SCAN_EVERY)
+        print('[DIG] 数字表=eTM-3010 三行V/A/W 每%d帧扫描, 稳定%d帧, 行=%s, '
+              '读行=%s, 红LAB=%s, 窗LAB=%s'
+              % (DIGITAL_SCAN_EVERY, DIGITAL_STABLE_FRAMES,
+                 str(DIGITAL_ROW_TYPES), str(DIGITAL_READ_ROWS),
+                 str(DIGITAL_LAB_THRESH), str(DIGITAL_WINDOW_LAB_THRESH)))
+        print('[DIG] 小数点=%s, 低分辨率放大x%d(字高<%d时), 字母行=%s'
+              % (DIGITAL_DP_POS if DIGITAL_DP_POS is not None else '自动打分',
+                 DIGITAL_UPSCALE_FACTOR, DIGITAL_UPSCALE_CHAR_H,
+                 str(DIGITAL_LETTER_ROWS)))
+        print('[DIG] get_pixel 预算: 指针扫描 1584 + 圆心精修 208 + 表盘校验 32 + '
+              '数字表 ~%d/帧(每%d帧扫一次, 3行x3字x~24点)'
+              % (3 * 3 * 24 // DIGITAL_SCAN_EVERY, DIGITAL_SCAN_EVERY))
     print('==================================================')
 
     # ---------- 2. 主循环 ----------
@@ -1663,7 +1928,7 @@ def main():
                      gauge_res['deg'],
                      g_tag_list[0][0] if g_tag_list else '-',
                      g_digital_confirmed if g_digital_confirmed else
-                     (g_digital_texts[0] if g_digital_texts else '-'),
+                     (('~' + ' '.join(g_digital_texts)) if g_digital_texts else '-'),
                      g_clock.fps()))
 
         # ⑦ 可选 GC（长时间运行防堆碎片）
