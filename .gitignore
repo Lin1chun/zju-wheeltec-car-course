@@ -61,3 +61,12 @@ references/k210/vendor-examples/
 
 # Vendor bulk: K210 course package lives on disk only
 05-第三版-K210视觉/K210课程资料包/
+
+# K210 识别任务（2026-11-30）：离线仿真产物 / 临时调试
+07-结题与答辩/综合实验-K210识别/.proto_libs/
+07-结题与答辩/综合实验-K210识别/05-离线仿真/输出/
+07-结题与答辩/综合实验-K210识别/02-原型验证/_scratch_*/
+07-结题与答辩/综合实验-K210识别/02-原型验证/__pycache__/
+07-结题与答辩/综合实验-K210识别/示例图片/_*.png
+__pycache__/
+*.pyc

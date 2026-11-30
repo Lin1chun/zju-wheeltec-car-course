@@ -1,0 +1,125 @@
+# 05 · K210 脚本离线仿真（无硬件验证）
+
+> 为什么有这个目录：C10B/C50C 过压损坏未修复，K210 无法上车联调。
+> 这里用一套**模拟 CanMV(MaixPy) API** 把**真正的 K210 脚本**跑在 PC 上，
+> 喂老师给的样例照片当摄像头帧，捕获脚本发出的串口字节流，
+> 并把脚本画在 LCD 上的画面保存成 PNG。硬件恢复前的逻辑验证靠它。
+
+## 1. 能验证什么 / 不能验证什么
+
+| 能验证（逻辑层） | 不能验证（物理层） |
+|---|---|
+| 脚本语法、导入、CanMV API 调用签名 | 真实镜头畸变、曝光、白平衡、噪点 |
+| 识别算法链路（blob/圆/AprilTag/模板/极坐标扫描） | K210 真实算力、FPS、内存上限 |
+| 状态机（SEARCH/LOCK、动作保持/冷却） | 真实串口时序、C10B/C50C 联调 |
+| 14 字节帧格式、BCC、动作码序列 | 电机/底盘实际动作角度 |
+| LCD 叠加内容（直接出图看效果） | Hough/模板匹配在板端的真实参数手感 |
+
+**结论**：仿真跑通 ≠ 实车可用；算法效果以 `02-原型验证/` 的 PC 原型为准，
+最终验收必须在硬件恢复后按 `04-实车测试计划.md` 实车标定。
+
+## 2. 用法
+
+```powershell
+# 进入本目录
+cd 07-结题与答辩\综合实验-K210识别\05-离线仿真
+
+$py = "C:\Users\70336\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe"
+
+# ① 压力表模式：用 A1 近景照片连续喂 20 帧
+& $py run_offline.py --script "..\03-K210脚本\recognize_gauge_k210.py" `
+    --image "..\示例图片\A1-压力表特写.jpg" --frames 20
+
+# ② 压力表+标签合一的场景（A3 全景，画面里同时有表盘和 AprilTag）
+& $py run_offline.py --script "..\03-K210脚本\recognize_gauge_k210.py" `
+    --image "..\示例图片\A3-压力表+二维码全景.jpg" --frames 20
+
+# ③ 路标模式：把黑白路标合成到「灰地面+底部黑线」的场景里
+& $py run_offline.py --script "..\03-K210脚本\recognize_sign_k210.py" `
+    --compose-sign "..\示例图片\B3-路标-停.jpg" --frames 20
+```
+
+参数：
+
+| 参数 | 说明 |
+|---|---|
+| `--script` | 要仿真的 K210 脚本路径（必填） |
+| `--image` | 直接当摄像头帧的图片，可重复 |
+| `--compose-sign` | 把路标照片合成到带黑线的仿真场景，可重复 |
+| `--compose-gauge` | 把压力表照片缩放到画面中央，可重复 |
+| `--frames` | 仿真跑多少帧后结束（默认 20） |
+| `--out` | 输出目录（默认本目录 `输出/`） |
+| `--sign-size` / `--gauge-size` | 合成场景里目标大小（像素） |
+| `--no-line` | 合成路标场景时不画底部黑线 |
+| `--vga` | 以 640x480 帧尺寸喂图（默认为 QVGA 320x240） |
+| `--no-lcd` | 不保存 LCD 画面 |
+
+输出：
+
+```
+输出/<脚本名>/
+├── lcd/lcd_000.png ...        # 脚本画在 K210 LCD 上的画面（可视化检查）
+├── report.json                # 运行摘要：快照数、串口帧、start 动作码序列等
+```
+
+控制台会打印：
+
+- `start 动作码序列(RLE)`：例如 `[(0, 8), (1, 10), (0, 2)]` 表示先巡线 8 帧、
+  停车保持 10 帧、再回巡线——用于检查状态机与动作时序；
+- `最后一帧`：最后一帧 14 字节帧解析结果（cam_w/cam_h/cx/cy/size/start）；
+- 串口帧数：只统计 BCC 正确、帧头帧尾合法的 14 字节帧。
+
+## 3. 目录结构
+
+```
+05-离线仿真/
+├── run_offline.py          # 运行器：加载 mock、exec 真实 K210 脚本、汇总结果
+├── smoke_k210_script.py    # mock 自检脚本（覆盖所有被模拟的 API）
+├── 验证记录.md              # 2026-11-30 两份脚本的仿真验证结果（含证据索引）
+├── 验证证据/                # 已入库的 LCD 截图 + report.json + B5 单箭头输入场景
+├── tools/make_b5_scenes.py # 生成 B5 左/右单箭头仿真场景（可复现）
+├── maixpy_mock/            # 模拟 CanMV API
+│   ├── __init__.py         # install()：替换 sys.modules 里的 sensor/image/lcd/...
+│   ├── mock_image.py       # image.Image：find_blobs/find_circles/find_template/
+│   │                       #   find_apriltags/get_pixel/copy/resize/draw_* 等
+│   ├── mock_sensor.py      # sensor：QVGA/VGA、pixformat、snapshot 供帧
+│   ├── mock_lcd.py         # lcd：display 保存 PNG
+│   ├── mock_machine.py     # machine：UART 捕获字节、Timer 回调、GPIO
+│   ├── mock_peripherals.py # fpioa_manager / board / maix
+│   ├── mock_gc.py          # gc（mem_free 等）
+│   ├── mock_time.py        # time.clock() 等
+│   └── mock_state.py       # 全局状态 + 简化 Hough 圆 + NCC 模板匹配 + /sd 路径映射
+└── 输出/                    # 运行产物（被 .gitignore 忽略，不提交）
+```
+
+## 4. 已知近似（不要当成板端结论）
+
+1. `find_circles`：用「亮区连通域 + 近圆筛选」近似 Hough，**忽略 threshold/r_min/r_max
+   等参数**；板端 Hough 参数仍需实车调。
+2. `find_apriltags`：桥接 `02-原型验证/marker_decode.py` 的纯 Python 解码器
+   （tag36h11）。它能解 A2/A4/A5 的 QVGA 帧，A3 这种小目标解不出——**真实固件的
+   AprilTag 检测更鲁棒**，这里只用于验证脚本「拿到 id 后怎么显示/上报」。
+3. `find_qrcodes` / `find_datamatrices` / `find_barcodes`：返回空（仿真未实现）。
+4. `find_template`：numpy NCC，与板端 `imlib_template_match` 接近但不完全一致。
+5. 极坐标 `get_pixel` 是真实执行的（脚本里的扫描代码逐点调用），所以**读数算法
+   逻辑会被真实执行**，但输入画质与板端镜头不同。
+6. 定时器：每喂一帧触发一次回调（相当于主循环每轮都收到 20Hz 发送节拍），
+   不模拟真实 50ms 时序。
+7. 帧源：把样例照片等比缩放到 QVGA/VGA 后当作相机帧，无运动模糊/噪声。
+
+## 5. 已验证记录（2026-11-30）
+
+详细结果与证据见 [`验证记录.md`](验证记录.md)，证据文件在 `验证证据/`（LCD 截图 +
+report.json；B5 单箭头输入场景在 `验证证据/输入场景/`，生成脚本为
+`tools/make_b5_scenes.py`）。
+
+- `smoke_k210_script.py`：全部 mock API 冒烟通过（blob/圆/tag/模板/极坐标/UART/LCD）。
+- 现有第三版脚本 `05-第三版-K210视觉/K210脚本/linefollow_colour_k210.py`
+  经本仿真跑通：3 帧 → 3 条合法 14 字节帧，`start=0`，BCC 正确。
+  （说明 mock 对真实 K210 代码的兼容性可用；也验证了 11-23 数据冻结修复版的
+  定时器置标志写法在仿真下正常。）
+- `recognize_gauge_k210.py`（A1 表盘场景 20 帧）：第 5 帧 LOCK，
+  `start` 序列 `[(0,5),(1,15)]`，读数 0.021 MPa。
+- `recognize_sign_k210.py`（20 帧/场景）：B2→`2`(掉头)、B3→`1`(停)、B4→`0`(直行)、
+  B5 单左箭头→`2`(左转)、B5 单右箭头→`3`(右转)，全部 20/20 合法帧；B5 原页双箭头
+  整页入镜会被合成一个候选（已知限制，见验证记录）。
