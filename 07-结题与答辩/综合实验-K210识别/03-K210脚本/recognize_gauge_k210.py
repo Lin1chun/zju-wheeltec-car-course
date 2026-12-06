@@ -24,9 +24,10 @@ recognize_gauge_k210.py —— 压力表读数 + AprilTag 识别（K210 / CanMV(
 
 [!] 固件硬限制（已核对 CanMV SDK py_image.c）：
   - find_apriltags 的 ROI 像素数必须 < 65536（L4859 断言）。QVGA 全幅 320x240 =
-    76800 会直接抛异常！所以本脚本 TAG_ROI_MODE=1 时按 TAG_BAND_H=120 竖切成
-    两条 320x120（38400 < 65536）铺满 240 行；单次检测时间基本正比于像素数，
-    板端实测 320x120 约 190 ms、320x192 约 350~570 ms。
+    76800 会直接抛异常！所以本脚本 TAG_ROI_MODE=1 时按 TAG_BAND_H=136 竖切成
+    两条 320x136（43520 < 65536）、带 32px 重叠铺满 240 行；单次检测时间基本正比于
+    像素数，板端实测 320x136 约 190~200 ms、320x192 约 350~570 ms。
+    **横带之间必须留重叠**：不留缝时正好跨在接缝上的 tag 会被劈成两半、两条带都认不出。
     初始化时会打印/自检 ROI 像素数，运行时 try/except 兜底，超限自动切“缩小副本”模式。
   - get_pixel 在 RGB565 下返回 (r,g,b) 元组；本脚本默认 GRAYSCALE，若把
     USE_GRAYSCALE 改 False，扫描时自动取三通道均值。
@@ -65,12 +66,15 @@ FIX_SENSOR_GAIN = False     # True=固化自动增益/白平衡（灰度阈值�
 TAG_ENABLE = True
 TAG_FAMILIES = image.TAG36H11   # 可组合：image.TAG36H11 | image.TAG16H5
 TAG_SCAN_EVERY = 4              # 每 N 帧检测一次 tag。板端实测 320x120 单条 190ms、
-                                # 320x192 单条 350~570ms，是整帧最大开销；两条 320x120
-                                # 铺满 240 行 ≈ 380ms/次，N=4 时约 6~7fps。
+                                # 320x192 单条 350~570ms，是整帧最大开销；两条 320x136
+                                # 带 32px 重叠 ≈ 390ms/次，N=4 时整机约 6~7 fps。
                                 # 到站读表/掉头期间根本不扫（见 step_frame 的 tag_wanted）
 TAG_ROI_MODE = 1                # 1=横带 ROI 铺满全幅（分辨率最好，QVGA 默认）
                                 # 0=缩小副本（VGA 只能用这个，或用 sensor.set_windowing）
-TAG_BAND_H = 120                # 横带高度：QVGA 320x120=38400 < 65536，240/120=2 条铺满
+TAG_BAND_H = 136                # 横带高度：320x136=43520 < 65536；240/136 两条(步长104)铺满
+TAG_BAND_OVERLAP = 32           # 两条横带重叠像素。实测教训（2026-12-07）：不留重叠时
+                                # A6 实拍里 cy=137、54x49 的 tag 正好被 y=120 的接缝劈成两半，
+                                # 两条带都报“无 tag”。带 32px 重叠后同图 id=1 稳定识别。
 TAG_DOWNSCALE = 0.5             # ROI_MODE=0 时缩小比例（QVGA->160x120=19200px）
                                 # 运行时会自动再减半，直到缩小后像素 < 65536（见 main）
 TAG_SCALE_ACTIVE = 0.5          # 实际生效的缩小比例（init 时按分辨率自动算）
@@ -525,9 +529,10 @@ def build_frame(follow_x, follow_y, size, start_code):
 def _tag_rois():
     """返回 AprilTag 检测用的 ROI 列表（每个 ROI 像素数必须 < 65536）。
 
-    QVGA：竖向切 240/TAG_BAND_H 条横带，首尾相接覆盖 0..240，不重叠。
-    板端实测单条 320x120 约 190 ms（按像素线性），所以横带越矮越好，只要
-    单条像素 < 64K 且能把画面铺满。
+    QVGA：竖向切带、相邻带重叠 TAG_BAND_OVERLAP 像素，覆盖 0..240。
+    重叠是必须的——不留缝时，正好跨在接缝上的 tag 会被劈成两半、两条带都认不出
+    （2026-12-07 A6 实拍复现：cy=137 的 tag 在 0/120 切法下两条带全空）。
+    单条 320x136 板端实测约 190~200 ms，两条一次扫描约 390 ms。
     VGA ：640 宽下任何横带都超 64K，改用“缩小副本”模式（TAG_ROI_MODE 自动改 0）。
     """
     band = TAG_BAND_H
@@ -536,15 +541,18 @@ def _tag_rois():
     # 保证 W*band < 65536
     if W * band >= 65536:
         band = (65536 // W) - 4
+    step = band - TAG_BAND_OVERLAP
+    if step < 1:
+        step = 1
     ys = []
     y = 0
     while y + band <= H:
         ys.append(y)
-        y += band
+        y += step
     if not ys:
         ys = [0]
     if ys[-1] + band < H:
-        ys.append(H - band)     # 最后一条不满高的带，贴底对齐（与上一条略重叠）
+        ys.append(H - band)     # 最后一条不满高的带，贴底对齐
     return [(0, yy, W, band) for yy in ys]
 
 

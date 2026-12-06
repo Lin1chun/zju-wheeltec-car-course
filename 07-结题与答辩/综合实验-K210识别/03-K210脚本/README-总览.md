@@ -300,11 +300,19 @@ uart1.write(data)
 **顺手修掉的性能问题**（同一块板实测）：`find_apriltags` 是整帧最大开销，
 一条 320x192 横带单次 350~570 ms，而原 `TAG_BAND_H=192` 的 ROI 列表还会给出两条
 重叠横带（y=0 与 y=48），等于同一片画面扫两遍 → 整机只有 3 fps。
-现在 `TAG_BAND_H=120` 切成 y=0/120 两条不重叠（各约 190 ms）、`TAG_SCAN_EVERY=4`，
-并且到站读表（STOP_READ）、掉头、DONE 期间完全不扫 tag，实测约 7~8 fps。
+现在 `TAG_BAND_H=136`、`TAG_BAND_OVERLAP=32`（y=0 与 y=104 两条，各约 195 ms，
+一次扫描约 390 ms），`TAG_SCAN_EVERY=4`，并且到站读表（STOP_READ）、掉头、DONE
+期间完全不扫 tag，实测约 6 fps。
+
+**横带必须留重叠**（2026-12-07 教训）：先用 y=0/120 两条 320x120 不留缝试过，
+`A6-实车黑线与到站Tag` 那张图里 cy=137、53x49 的 tag 正好被接缝劈成两半，
+两条带都返回空；改成 32px 重叠后同图稳定认出 id=1。板端验证方式：把实拍图缩到
+320x240 存进 `/flash`，`import main as rg; rg.detect_tags(image.Image('/flash/tag_a6.jpg'))`。
 
 **板端验证（2026-12-07，空镜头场景，非场地实车）**：硬复位后连跑 150 s，
-1150 帧、0 条 error/MEM、`gc.mem_free()` 563936（启动约 570 KB），LCD 逐帧刷新。
+1150 帧、0 条 error/MEM、`gc.mem_free()` 563936（启动约 570 KB），LCD 逐帧刷新，
+平均 7.7 fps（那是 120 无重叠带的版本）；换 136+重叠的最终版后同场景约 6.1 fps。
+到站停车、读表、回程这些行为仍要实车验证。
 带 tag 的到站/回程行为仍需实车验证（**待实测**）。
 
 **板子被固件 hard fault 卡死时的自救**：串口发 Ctrl-C/Ctrl-D 都无响应时，
