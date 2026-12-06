@@ -53,6 +53,7 @@ $py = "C:\Users\70336\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\
 > `run_sign_sequence_sim.py`（帧序列入口）参数与 `run_offline.py` 类似：
 > `--script` / `--frames-dir` / `--frames`（0=全部）/ `--out` / `--no-lcd`。
 > 新增的数字表/交通灯验证结果见 [`验证记录.md`](验证记录.md) §4、§5。
+> 场景2任务状态机可用 `run_mission_sequence_sim.py` 生成 `验证证据/场景2任务状态机_report.json`，覆盖到站停车、读表恢复、掉头、转向释放、回程和原点停车的动作码序列。
 
 参数：
 
@@ -89,6 +90,9 @@ $py = "C:\Users\70336\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\
 ```
 05-离线仿真/
 ├── run_offline.py          # 运行器：加载 mock、exec 真实 K210 脚本、汇总结果
+├── run_full_mission_sim.py # 场景2 帧级闭环（当前验收依据，虚拟时钟）
+├── run_digital_size_sweep.py # 数字表尺寸扫描（字高 vs 读对率）
+├── test_task_logic.py      # 纯逻辑/质量闸单测（8 条）
 ├── smoke_k210_script.py    # mock 自检脚本（覆盖所有被模拟的 API）
 ├── 验证记录.md              # 2026-11-30 两份脚本的仿真验证结果（含证据索引）
 ├── 验证证据/                # 已入库的 LCD 截图 + report.json + B5 单箭头输入场景
@@ -102,7 +106,7 @@ $py = "C:\Users\70336\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\
 │   ├── mock_machine.py     # machine：UART 捕获字节、Timer 回调、GPIO
 │   ├── mock_peripherals.py # fpioa_manager / board / maix
 │   ├── mock_gc.py          # gc（mem_free 等）
-│   ├── mock_time.py        # time.clock() 等
+│   ├── mock_time.py        # time.clock()/ticks_ms()，支持虚拟时钟 use_virtual()
 │   └── mock_state.py       # 全局状态 + 简化 Hough 圆 + NCC 模板匹配 + /sd 路径映射
 └── 输出/                    # 运行产物（被 .gitignore 忽略，不提交）
 ```
@@ -119,15 +123,75 @@ $py = "C:\Users\70336\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\
 5. 极坐标 `get_pixel` 是真实执行的（脚本里的扫描代码逐点调用），所以**读数算法
    逻辑会被真实执行**，但输入画质与板端镜头不同。
 6. 定时器：每喂一帧触发一次回调（相当于主循环每轮都收到 20Hz 发送节拍），
-   不模拟真实 50ms 时序。
+   不模拟真实 50ms 时序。`run_full_mission_sim.py` 不用这条路：它显式用
+   `mock_time.use_virtual(step_ms)` 开虚拟时钟，每帧推进固定毫秒，
+   所以"按毫秒计时"的状态机可以被确定性验证（10fps/25fps 各跑一遍对比）。
 7. 帧源：把样例照片等比缩放到 QVGA/VGA 后当作相机帧，无运动模糊/噪声。
 8. **RGB565+LAB 颜色阈值的近似（2026-11-30 修正）**：原 `mock_image._lab_arrays` 用
    PIL `convert('LAB')` 后各通道 -128，实测 Pillow 的 LAB 编码不是 a*+128/b*+128
    （灰度的 a/b 会变成 -128、纯红 a 从 +80 变成 -49），导致**仿真里所有 A/B 颜色阈值
    不可信**。现已改成标准 sRGB→CIELAB(D65) 的 numpy 实现（L 0~100、a/b 有符号），
    与 CanMV imlib 的 LAB 阈值约定一致；imlib 走 RGB565 查表，数值仍可能差几个单位。
+9. **合成渲染图不是验收判据（2026-12-07 补充）**：`02-原型验证/输出/数码管_仿真场景_*.png`
+   里横段只有约 0.46 字宽、且只画了 V/A 两行，与实物 eTM（横段更长、三行）几何不同；
+   板端代码在上面能读出 `V=4.48 A=2.92` 但 `usable=False`（缺 W 行）。
+   数字表结论只认 `示例图片/` 的实拍多档缩放与实车原始帧。
 
-## 5. 已验证记录（2026-11-30）
+## 5. 已验证记录
+
+### 5.1 场景2 帧级闭环仿真（2026-12-07，当前验收依据）
+
+命令：
+
+```powershell
+& $py test_task_logic.py            # 8 条纯逻辑/质量闸用例
+& $py run_full_mission_sim.py       # 逐帧驱动 step_frame()：10fps / 25fps / 指针表不锁
+& $py run_digital_size_sweep.py     # 数字表尺寸扫描：字高 vs 读对率
+& $py run_mission_sequence_sim.py   # [!] 帧数口径已废弃，仅历史对照
+```
+
+`run_full_mission_sim.py` 不再"造事件"，而是**逐帧驱动脚本自己的 `step_frame()`**：
+识别 → 任务状态机 → `build_frame()` 组包 → 串口字节流，世界模型按车当前动作给下一帧画面。
+被 stub 的只有感知边界（`detect_tags` 按场景给固定 tag、`gauge_step` 按调用次数模拟锁定），
+数字表用的是**真实 eTM 照片**走完整 `digital_scan → 质量闸 → 3 帧确认`链路。
+
+报告：`验证证据/场景2帧级闭环_report.json`。
+
+| 用例 | 帧数 | 状态序列 | start RLE | 数字表确认值 |
+|---|---:|---|---|---|
+| A_10fps（每帧 100ms） | 174 | SEARCH→STOP_READ→RESUME→TURN→TURN_SETTLE→RETURN→DONE | `[(0,11),(1,8),(0,15),(2,105),(1,12),(0,22),(1,1)]` | V=32.0 A=6.44 W=OFF |
+| B_25fps（每帧 40ms） | 372 | 同上 | `[(0,11),(1,8),(0,38),(2,263),(1,30),(0,21),(1,1)]` | 同上 |
+| C_指针表不锁 | 225 | 同上 | `[(0,11),(1,60),(0,15),(2,105),(1,12),(0,21),(1,1)]` | 同上，但 `read_failed=True` |
+
+断言全部通过（`problems: []`）：
+
+- 每个用例状态序列无跳步；174/174、372/372、225/225 帧 `0xCC…0xDD` + BCC 合法；
+- **计时与帧率无关**：RESUME 1500ms、TURN 10500/10520ms、TURN_SETTLE 1200ms，
+  10fps 与 25fps 差 ≤ 1 帧周期（同一段逻辑切换前是"220 帧"，25fps 下只有 8.8s，
+  掉头会少转约 30°）；
+- **门控生效**：`gauge_step` 只在 `STOP_READ` 被调用（8 次），`digital_update` 只在
+  `STOP_READ` 被调用，巡线/掉头阶段不再白扫指针表；
+  门控开关是 `MISSION_GAUGE_ONLY_AT_STATION` / `DIGITAL_ONLY_AT_STATION`（默认都 True），
+  **单独用 `run_offline.py` 调数字表/指针表时加 `--force-digital` / `--force-gauge`**
+  （仿真器只在本次进程里改源码里的那个 `= True`，不落盘），否则状态机停在 SEARCH、
+  `digital_update` 从不调用，LCD 永远是 `D=-`；
+- **到站判据按"新检测帧"计数**：tag 列表 hold 期间不累加（同一帧不会重复计数）；
+- **读表要两表都就绪**：用例 C 数字表已确认、指针表始终不锁 → 停满 6000ms 超时后
+  才走，并记 `read_failed=True`（以前只要数字表读到就判完成，5% 那项会白丢）。
+
+`run_digital_size_sweep.py` 报告：`验证证据/数字表_尺寸扫描_report.json`。
+3 张已确认真值的实拍 × 7 档占比共 21 次测量，**没有一次"读错却被接受"**；
+读对且可确认的最小字高均值为 **15.3px**（≈ 表盘占画面宽 4/5），字高 ≤13px 开始出错。
+结论：到站距离要保证 eTM-3010 显示窗在 QVGA 里宽 ≥ 70px（字高 ≥16px），
+这条同时是 `DIGITAL_CONFIRM_MIN_CHAR_H` 取值和 `MISSION_TAG_STOP_SIZE` 实车标定的目标。
+
+### 5.2 场景2任务状态机（2026-12 之前，帧数口径已废弃）
+
+报告 `验证证据/场景2任务状态机_report.json`，`run_mission_sequence_sim.py` 生成。
+它是"人为造事件 + 按帧计时"，报告里的 220 帧掉头对应旧实现；**不要再用它判断时序**，
+只作历史对照（JSON 里已带 `deprecated` 字段）。
+
+### 5.3 原有脚本验证（2026-11-30）
 
 详细结果与证据见 [`验证记录.md`](验证记录.md)，证据文件在 `验证证据/`（LCD 截图 +
 report.json；B5 单箭头输入场景在 `验证证据/输入场景/`，生成脚本为

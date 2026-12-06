@@ -129,6 +129,10 @@ def main():
     ap.add_argument('--no-line', action='store_true')
     ap.add_argument('--vga', action='store_true')
     ap.add_argument('--no-lcd', action='store_true')
+    ap.add_argument('--force-digital', action='store_true',
+                    help='把脚本里 DIGITAL_ONLY_AT_STATION 置 False（单图调数字表用）')
+    ap.add_argument('--force-gauge', action='store_true',
+                    help='把脚本里 MISSION_GAUGE_ONLY_AT_STATION 置 False')
     args = ap.parse_args()
 
     script_path = os.path.abspath(args.script)
@@ -143,6 +147,18 @@ def main():
                      stop_after=args.frames, lcd_dir=lcd_dir)
 
     src = open(script_path, encoding='utf-8', errors='replace').read()
+    # 调试开关：任务状态门控默认只在 STOP_READ 扫描，单图跑的仿真里状态机停在 SEARCH，
+    # 数字表/指针表永远不会被调用 → 这里允许把门控关掉，只用于单独调识别
+    for flag, macro in ((args.force_digital, 'DIGITAL_ONLY_AT_STATION'),
+                        (args.force_gauge, 'MISSION_GAUGE_ONLY_AT_STATION')):
+        if not flag:
+            continue
+        old = '%s = True' % macro
+        if src.count(old) != 1:
+            print('[run] 警告：%s 在脚本里出现 %d 次，未改动' % (macro, src.count(old)))
+            continue
+        src = src.replace(old, '%s = False' % macro)
+        print('[run] 已关闭门控 %s（仅本仿真进程）' % macro)
     code = compile(src, script_path, 'exec')
     g = {'__name__': '__main__', '__file__': script_path}
     error = None

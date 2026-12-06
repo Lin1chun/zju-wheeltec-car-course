@@ -1,0 +1,457 @@
+{
+  "generated_by": "05-离线仿真/run_full_mission_sim.py",
+  "scope": "PC 离线闭环仿真；不是实车结果",
+  "stubbed": [
+    "detect_tags（按场景给固定 tag）",
+    "gauge_step（按调用次数模拟锁定）"
+  ],
+  "not_stubbed": [
+    "digital_scan/digital_update 全链路（真实 eTM 照片）",
+    "line_step（合成黑线）",
+    "mission_update 计时与门控",
+    "build_frame 组包与 BCC"
+  ],
+  "station_truth": "V=32.0 A=6.44 W=OFF",
+  "state_ms": {
+    "10fps": {
+      "STOP_READ": 800,
+      "RESUME": 1500,
+      "TURN": 10500,
+      "TURN_SETTLE": 1200,
+      "RETURN": 2200
+    },
+    "25fps": {
+      "STOP_READ": 320,
+      "RESUME": 1520,
+      "TURN": 10520,
+      "TURN_SETTLE": 1200,
+      "RETURN": 840
+    }
+  },
+  "cases": [
+    {
+      "case": "A_10fps",
+      "summary": {
+        "period_ms": 100,
+        "frames": 174,
+        "transitions": [
+          {
+            "t_ms": 1200,
+            "from": "SEARCH",
+            "to": "STOP_READ"
+          },
+          {
+            "t_ms": 2000,
+            "from": "STOP_READ",
+            "to": "RESUME"
+          },
+          {
+            "t_ms": 3500,
+            "from": "RESUME",
+            "to": "TURN"
+          },
+          {
+            "t_ms": 14000,
+            "from": "TURN",
+            "to": "TURN_SETTLE"
+          },
+          {
+            "t_ms": 15200,
+            "from": "TURN_SETTLE",
+            "to": "RETURN"
+          },
+          {
+            "t_ms": 17400,
+            "from": "RETURN",
+            "to": "DONE"
+          }
+        ],
+        "digital_calls": [
+          [
+            14,
+            "STOP_READ"
+          ],
+          [
+            16,
+            "STOP_READ"
+          ],
+          [
+            18,
+            "STOP_READ"
+          ],
+          [
+            20,
+            "STOP_READ"
+          ]
+        ],
+        "gauge_calls": 8,
+        "gauge_call_states": [
+          1
+        ],
+        "digital_confirmed": "V=32.0 A=6.44 W=OFF",
+        "read_failed": false,
+        "station_frames": 23,
+        "example_frame_hex": "cc4001f000000000000000007ddd",
+        "state_sequence": [
+          "SEARCH",
+          "STOP_READ",
+          "RESUME",
+          "TURN",
+          "TURN_SETTLE",
+          "RETURN",
+          "DONE"
+        ],
+        "sent_total": 174,
+        "frames_valid": 174,
+        "start_rle": [
+          [
+            0,
+            11
+          ],
+          [
+            1,
+            8
+          ],
+          [
+            0,
+            15
+          ],
+          [
+            2,
+            105
+          ],
+          [
+            1,
+            12
+          ],
+          [
+            0,
+            22
+          ],
+          [
+            1,
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "case": "B_25fps",
+      "summary": {
+        "period_ms": 40,
+        "frames": 372,
+        "transitions": [
+          {
+            "t_ms": 480,
+            "from": "SEARCH",
+            "to": "STOP_READ"
+          },
+          {
+            "t_ms": 800,
+            "from": "STOP_READ",
+            "to": "RESUME"
+          },
+          {
+            "t_ms": 2320,
+            "from": "RESUME",
+            "to": "TURN"
+          },
+          {
+            "t_ms": 12840,
+            "from": "TURN",
+            "to": "TURN_SETTLE"
+          },
+          {
+            "t_ms": 14040,
+            "from": "TURN_SETTLE",
+            "to": "RETURN"
+          },
+          {
+            "t_ms": 14880,
+            "from": "RETURN",
+            "to": "DONE"
+          }
+        ],
+        "digital_calls": [
+          [
+            14,
+            "STOP_READ"
+          ],
+          [
+            16,
+            "STOP_READ"
+          ],
+          [
+            18,
+            "STOP_READ"
+          ],
+          [
+            20,
+            "STOP_READ"
+          ]
+        ],
+        "gauge_calls": 8,
+        "gauge_call_states": [
+          1
+        ],
+        "digital_confirmed": "V=32.0 A=6.44 W=OFF",
+        "read_failed": false,
+        "station_frames": 46,
+        "example_frame_hex": "cc4001f000000000000000007ddd",
+        "state_sequence": [
+          "SEARCH",
+          "STOP_READ",
+          "RESUME",
+          "TURN",
+          "TURN_SETTLE",
+          "RETURN",
+          "DONE"
+        ],
+        "sent_total": 372,
+        "frames_valid": 372,
+        "start_rle": [
+          [
+            0,
+            11
+          ],
+          [
+            1,
+            8
+          ],
+          [
+            0,
+            38
+          ],
+          [
+            2,
+            263
+          ],
+          [
+            1,
+            30
+          ],
+          [
+            0,
+            21
+          ],
+          [
+            1,
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "case": "C_gauge_never_lock",
+      "summary": {
+        "period_ms": 100,
+        "frames": 225,
+        "transitions": [
+          {
+            "t_ms": 1200,
+            "from": "SEARCH",
+            "to": "STOP_READ"
+          },
+          {
+            "t_ms": 7200,
+            "from": "STOP_READ",
+            "to": "RESUME"
+          },
+          {
+            "t_ms": 8700,
+            "from": "RESUME",
+            "to": "TURN"
+          },
+          {
+            "t_ms": 19200,
+            "from": "TURN",
+            "to": "TURN_SETTLE"
+          },
+          {
+            "t_ms": 20400,
+            "from": "TURN_SETTLE",
+            "to": "RETURN"
+          },
+          {
+            "t_ms": 22500,
+            "from": "RETURN",
+            "to": "DONE"
+          }
+        ],
+        "digital_calls": [
+          [
+            14,
+            "STOP_READ"
+          ],
+          [
+            16,
+            "STOP_READ"
+          ],
+          [
+            18,
+            "STOP_READ"
+          ],
+          [
+            20,
+            "STOP_READ"
+          ],
+          [
+            22,
+            "STOP_READ"
+          ],
+          [
+            24,
+            "STOP_READ"
+          ],
+          [
+            26,
+            "STOP_READ"
+          ],
+          [
+            28,
+            "STOP_READ"
+          ],
+          [
+            30,
+            "STOP_READ"
+          ],
+          [
+            32,
+            "STOP_READ"
+          ],
+          [
+            34,
+            "STOP_READ"
+          ],
+          [
+            36,
+            "STOP_READ"
+          ],
+          [
+            38,
+            "STOP_READ"
+          ],
+          [
+            40,
+            "STOP_READ"
+          ],
+          [
+            42,
+            "STOP_READ"
+          ],
+          [
+            44,
+            "STOP_READ"
+          ],
+          [
+            46,
+            "STOP_READ"
+          ],
+          [
+            48,
+            "STOP_READ"
+          ],
+          [
+            50,
+            "STOP_READ"
+          ],
+          [
+            52,
+            "STOP_READ"
+          ],
+          [
+            54,
+            "STOP_READ"
+          ],
+          [
+            56,
+            "STOP_READ"
+          ],
+          [
+            58,
+            "STOP_READ"
+          ],
+          [
+            60,
+            "STOP_READ"
+          ],
+          [
+            62,
+            "STOP_READ"
+          ],
+          [
+            64,
+            "STOP_READ"
+          ],
+          [
+            66,
+            "STOP_READ"
+          ],
+          [
+            68,
+            "STOP_READ"
+          ],
+          [
+            70,
+            "STOP_READ"
+          ],
+          [
+            72,
+            "STOP_READ"
+          ]
+        ],
+        "gauge_calls": 60,
+        "gauge_call_states": [
+          1
+        ],
+        "digital_confirmed": "V=32.0 A=6.44 W=OFF",
+        "read_failed": true,
+        "station_frames": 75,
+        "example_frame_hex": "cc4001f000000000000000007ddd",
+        "state_sequence": [
+          "SEARCH",
+          "STOP_READ",
+          "RESUME",
+          "TURN",
+          "TURN_SETTLE",
+          "RETURN",
+          "DONE"
+        ],
+        "sent_total": 225,
+        "frames_valid": 225,
+        "start_rle": [
+          [
+            0,
+            11
+          ],
+          [
+            1,
+            60
+          ],
+          [
+            0,
+            15
+          ],
+          [
+            2,
+            105
+          ],
+          [
+            1,
+            12
+          ],
+          [
+            0,
+            21
+          ],
+          [
+            1,
+            1
+          ]
+        ]
+      }
+    }
+  ],
+  "problems": [],
+  "passed": true
+}

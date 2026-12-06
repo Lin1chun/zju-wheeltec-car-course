@@ -1,0 +1,249 @@
+{
+  "physical_validation": "未实车验证",
+  "cases": [
+    {
+      "file": "数字表_eTM3010_4.48V_2.92A_OFF.jpg",
+      "scale": "full",
+      "shape": [
+        1706,
+        1280
+      ],
+      "got": [
+        "V=4.48",
+        "A=2.92",
+        "W=OFF"
+      ],
+      "char_h": [
+        117,
+        109,
+        103
+      ],
+      "truth": [
+        "V=4.48",
+        "A=2.92",
+        "W=OFF"
+      ],
+      "matches_truth": true
+    },
+    {
+      "file": "数字表_eTM3010_4.48V_2.92A_OFF.jpg",
+      "scale": "qvga",
+      "shape": [
+        320,
+        240
+      ],
+      "got": [
+        "V=4.48",
+        "A=2.92",
+        "W=OFF"
+      ],
+      "char_h": [
+        22.0,
+        21.0,
+        19.5
+      ],
+      "truth": [
+        "V=4.48",
+        "A=2.92",
+        "W=OFF"
+      ],
+      "matches_truth": true
+    },
+    {
+      "file": "数字表_eTM3010_32.0V_10.1A_OFF.jpg",
+      "scale": "full",
+      "shape": [
+        1706,
+        1280
+      ],
+      "got": [
+        "V=32.0",
+        "A=10.1",
+        "W=OFF"
+      ],
+      "char_h": [
+        109,
+        99,
+        96
+      ],
+      "truth": [
+        "V=32.0",
+        "A=10.1",
+        "W=OFF"
+      ],
+      "matches_truth": true
+    },
+    {
+      "file": "数字表_eTM3010_32.0V_10.1A_OFF.jpg",
+      "scale": "qvga",
+      "shape": [
+        320,
+        240
+      ],
+      "got": [
+        "V=32.0",
+        "A=10.1",
+        "W=OFF"
+      ],
+      "char_h": [
+        20.5,
+        18.5,
+        18.0
+      ],
+      "truth": [
+        "V=32.0",
+        "A=10.1",
+        "W=OFF"
+      ],
+      "matches_truth": true
+    },
+    {
+      "file": "数字表_eTM3010_32.0V_6.44A_OFF.jpg",
+      "scale": "full",
+      "shape": [
+        1706,
+        1280
+      ],
+      "got": [
+        "V=32.0",
+        "A=6.44",
+        "W=OFF"
+      ],
+      "char_h": [
+        127,
+        118,
+        115
+      ],
+      "truth": [
+        "V=32.0",
+        "A=6.44",
+        "W=OFF"
+      ],
+      "matches_truth": true
+    },
+    {
+      "file": "数字表_eTM3010_32.0V_6.44A_OFF.jpg",
+      "scale": "qvga",
+      "shape": [
+        320,
+        240
+      ],
+      "got": [
+        "V=32.0",
+        "A=6.44",
+        "W=OFF"
+      ],
+      "char_h": [
+        24.0,
+        22.0,
+        21.5
+      ],
+      "truth": [
+        "V=32.0",
+        "A=6.44",
+        "W=OFF"
+      ],
+      "matches_truth": true
+    },
+    {
+      "file": "数字表_eTM3010_3.18V_0.19A_OFF.jpg",
+      "scale": "full",
+      "shape": [
+        1706,
+        1280
+      ],
+      "got": [
+        "V=3.18",
+        "A=0.19",
+        "W=OFF"
+      ],
+      "char_h": [
+        128,
+        117,
+        113
+      ],
+      "truth": [
+        "V=3.18",
+        "A=0.19",
+        "W=OFF"
+      ],
+      "matches_truth": true
+    },
+    {
+      "file": "数字表_eTM3010_3.18V_0.19A_OFF.jpg",
+      "scale": "qvga",
+      "shape": [
+        320,
+        240
+      ],
+      "got": [
+        "V=3.18",
+        "A=0.19",
+        "W=OFF"
+      ],
+      "char_h": [
+        24.0,
+        22.5,
+        21.0
+      ],
+      "truth": [
+        "V=3.18",
+        "A=0.19",
+        "W=OFF"
+      ],
+      "matches_truth": true
+    },
+    {
+      "file": "数字表_实车刷新失败_1.jpg",
+      "scale": "full",
+      "shape": [
+        1706,
+        1280
+      ],
+      "got": [],
+      "char_h": [],
+      "truth": "刷新撕裂，未设真值",
+      "matches_truth": null
+    },
+    {
+      "file": "数字表_实车刷新失败_1.jpg",
+      "scale": "qvga",
+      "shape": [
+        320,
+        240
+      ],
+      "got": [
+        "V=4.8"
+      ],
+      "char_h": [
+        13
+      ],
+      "truth": "刷新撕裂，未设真值",
+      "matches_truth": null
+    },
+    {
+      "file": "数字表_实车刷新失败_2.jpg",
+      "scale": "full",
+      "shape": [
+        1706,
+        1280
+      ],
+      "got": [],
+      "char_h": [],
+      "truth": "刷新撕裂，未设真值",
+      "matches_truth": null
+    },
+    {
+      "file": "数字表_实车刷新失败_2.jpg",
+      "scale": "qvga",
+      "shape": [
+        320,
+        240
+      ],
+      "got": [],
+      "char_h": [],
+      "truth": "刷新撕裂，未设真值",
+      "matches_truth": null
+    }
+  ]
+}

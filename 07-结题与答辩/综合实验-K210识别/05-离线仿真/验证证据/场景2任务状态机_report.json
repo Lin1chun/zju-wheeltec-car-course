@@ -1,0 +1,83 @@
+{
+  "script": "E:\\ZJU_Projects\\Coding\\zju-wheeltec-car-course\\07-结题与答辩\\综合实验-K210识别\\03-K210脚本\\recognize_gauge_k210.py",
+  "frames": 278,
+  "state_rle": [
+    [
+      0,
+      3
+    ],
+    [
+      1,
+      3
+    ],
+    [
+      2,
+      24
+    ],
+    [
+      3,
+      220
+    ],
+    [
+      4,
+      20
+    ],
+    [
+      5,
+      7
+    ],
+    [
+      6,
+      1
+    ]
+  ],
+  "start_rle": [
+    [
+      0,
+      3
+    ],
+    [
+      1,
+      3
+    ],
+    [
+      0,
+      24
+    ],
+    [
+      2,
+      220
+    ],
+    [
+      1,
+      20
+    ],
+    [
+      0,
+      7
+    ],
+    [
+      1,
+      1
+    ]
+  ],
+  "start_counts": {
+    "0": 34,
+    "1": 24,
+    "2": 220
+  },
+  "first_line_payload": [
+    160,
+    220,
+    1200
+  ],
+  "return_line_payload": [
+    160,
+    220,
+    1200
+  ],
+  "last_state": 6,
+  "last_start": 1,
+  "physical_validation": "未实车验证",
+  "deprecated": "帧数口径已废弃（2026-12-07 起 K210 脚本改为毫秒计时）；本报告只作历史对照，请以 场景2帧级闭环_report.json 为准"
+}
