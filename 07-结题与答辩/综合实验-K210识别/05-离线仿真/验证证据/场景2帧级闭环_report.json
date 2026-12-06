@@ -18,14 +18,14 @@
       "RESUME": 1500,
       "TURN": 10500,
       "TURN_SETTLE": 1200,
-      "RETURN": 2200
+      "RETURN": 100
     },
     "25fps": {
       "STOP_READ": 320,
       "RESUME": 1520,
       "TURN": 10520,
       "TURN_SETTLE": 1200,
-      "RETURN": 840
+      "RETURN": 40
     }
   },
   "cases": [
@@ -33,54 +33,54 @@
       "case": "A_10fps",
       "summary": {
         "period_ms": 100,
-        "frames": 174,
+        "frames": 157,
         "transitions": [
           {
-            "t_ms": 1200,
+            "t_ms": 1600,
             "from": "SEARCH",
             "to": "STOP_READ"
           },
           {
-            "t_ms": 2000,
+            "t_ms": 2400,
             "from": "STOP_READ",
             "to": "RESUME"
           },
           {
-            "t_ms": 3500,
+            "t_ms": 3900,
             "from": "RESUME",
             "to": "TURN"
           },
           {
-            "t_ms": 14000,
+            "t_ms": 14400,
             "from": "TURN",
             "to": "TURN_SETTLE"
           },
           {
-            "t_ms": 15200,
+            "t_ms": 15600,
             "from": "TURN_SETTLE",
             "to": "RETURN"
           },
           {
-            "t_ms": 17400,
+            "t_ms": 15700,
             "from": "RETURN",
             "to": "DONE"
           }
         ],
         "digital_calls": [
           [
-            14,
-            "STOP_READ"
-          ],
-          [
-            16,
-            "STOP_READ"
-          ],
-          [
             18,
             "STOP_READ"
           ],
           [
             20,
+            "STOP_READ"
+          ],
+          [
+            22,
+            "STOP_READ"
+          ],
+          [
+            24,
             "STOP_READ"
           ]
         ],
@@ -101,12 +101,12 @@
           "RETURN",
           "DONE"
         ],
-        "sent_total": 174,
-        "frames_valid": 174,
+        "sent_total": 157,
+        "frames_valid": 157,
         "start_rle": [
           [
             0,
-            11
+            15
           ],
           [
             1,
@@ -126,7 +126,7 @@
           ],
           [
             0,
-            22
+            1
           ],
           [
             1,
@@ -139,54 +139,54 @@
       "case": "B_25fps",
       "summary": {
         "period_ms": 40,
-        "frames": 372,
+        "frames": 356,
         "transitions": [
           {
-            "t_ms": 480,
+            "t_ms": 640,
             "from": "SEARCH",
             "to": "STOP_READ"
           },
           {
-            "t_ms": 800,
+            "t_ms": 960,
             "from": "STOP_READ",
             "to": "RESUME"
           },
           {
-            "t_ms": 2320,
+            "t_ms": 2480,
             "from": "RESUME",
             "to": "TURN"
           },
           {
-            "t_ms": 12840,
+            "t_ms": 13000,
             "from": "TURN",
             "to": "TURN_SETTLE"
           },
           {
-            "t_ms": 14040,
+            "t_ms": 14200,
             "from": "TURN_SETTLE",
             "to": "RETURN"
           },
           {
-            "t_ms": 14880,
+            "t_ms": 14240,
             "from": "RETURN",
             "to": "DONE"
           }
         ],
         "digital_calls": [
           [
-            14,
-            "STOP_READ"
-          ],
-          [
-            16,
-            "STOP_READ"
-          ],
-          [
             18,
             "STOP_READ"
           ],
           [
             20,
+            "STOP_READ"
+          ],
+          [
+            22,
+            "STOP_READ"
+          ],
+          [
+            24,
             "STOP_READ"
           ]
         ],
@@ -207,12 +207,12 @@
           "RETURN",
           "DONE"
         ],
-        "sent_total": 372,
-        "frames_valid": 372,
+        "sent_total": 356,
+        "frames_valid": 356,
         "start_rle": [
           [
             0,
-            11
+            15
           ],
           [
             1,
@@ -232,7 +232,7 @@
           ],
           [
             0,
-            21
+            1
           ],
           [
             1,
@@ -245,48 +245,40 @@
       "case": "C_gauge_never_lock",
       "summary": {
         "period_ms": 100,
-        "frames": 225,
+        "frames": 209,
         "transitions": [
           {
-            "t_ms": 1200,
+            "t_ms": 1600,
             "from": "SEARCH",
             "to": "STOP_READ"
           },
           {
-            "t_ms": 7200,
+            "t_ms": 7600,
             "from": "STOP_READ",
             "to": "RESUME"
           },
           {
-            "t_ms": 8700,
+            "t_ms": 9100,
             "from": "RESUME",
             "to": "TURN"
           },
           {
-            "t_ms": 19200,
+            "t_ms": 19600,
             "from": "TURN",
             "to": "TURN_SETTLE"
           },
           {
-            "t_ms": 20400,
+            "t_ms": 20800,
             "from": "TURN_SETTLE",
             "to": "RETURN"
           },
           {
-            "t_ms": 22500,
+            "t_ms": 20900,
             "from": "RETURN",
             "to": "DONE"
           }
         ],
         "digital_calls": [
-          [
-            14,
-            "STOP_READ"
-          ],
-          [
-            16,
-            "STOP_READ"
-          ],
           [
             18,
             "STOP_READ"
@@ -398,6 +390,14 @@
           [
             72,
             "STOP_READ"
+          ],
+          [
+            74,
+            "STOP_READ"
+          ],
+          [
+            76,
+            "STOP_READ"
           ]
         ],
         "gauge_calls": 60,
@@ -417,12 +417,12 @@
           "RETURN",
           "DONE"
         ],
-        "sent_total": 225,
-        "frames_valid": 225,
+        "sent_total": 209,
+        "frames_valid": 209,
         "start_rle": [
           [
             0,
-            11
+            15
           ],
           [
             1,
@@ -442,7 +442,7 @@
           ],
           [
             0,
-            21
+            1
           ],
           [
             1,

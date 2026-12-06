@@ -272,7 +272,46 @@ uart1.write(data)
 | 光照变化/反光/尺度变化 | 多模板（不同光照/距离）、连续 3 帧确认、限制可用距离；必要时加候选过滤 |
 | SEARCH_DS 结果怪 | 钻石搜索会忽略 `roi` 和 `step`（例程注释），分类场景用 `SEARCH_EX` |
 
-### 7.5 其它
+### 7.6 开机后 LCD 画面卡死、控制台每帧刷 MemoryError（2026-12-07 板端定位并修复）
+
+**现象**：上电后 LCD 停在最后一帧不动，串口/IDE 控制台每帧刷
+`draw error: Out of normal MicroPython Heap Memory!` 和
+`gauge gray copy error: Out of normal MicroPython Heap Memory!`，偶尔夹一条
+`digital red find_blobs error: object 'NoneType' isn't a tuple or list`。
+车看着像“死机”，其实主循环还在跑，只是每帧都在同一处分配失败。
+
+**根因（板端逐项探测，非推测）**：这块 K210 上的 CanMV 固件
+（`MicroPython v1.0.5-19-g530015c on 2024-06-21; Embedfire_CAM_Board`）有两条硬限制：
+
+1. `img.to_grayscale(copy=True)` 与 `img.to_rgb565(copy=True)` 在 QVGA RGB565 下**必抛**
+   `Out of normal MicroPython Heap Memory`——空闲堆 560 KB 也一样。
+   而旧脚本的 LCD 叠加和指针表灰度副本正好都走这两个调用 → 每帧失败 → 画面不更新。
+2. 单次大块分配上限很低：`gc.mem_free()` 报 ~590 KB 时，
+   `bytearray(19456)` 直接失败，`bytearray(16384)` 成功；连续小块能吃到 ~390 KB。
+   所以“堆还很多”不代表能分配大块，凡是 `copy=True` 这类整幅分配都不可靠。
+
+**已在脚本里做的修正**：
+
+- 灰度副本改成 `img.copy()` + 原地 `to_grayscale()`（`copy()` 实测正常，3 ms），
+  两条路都不通才永久降级为 RGB565 直检（只报一次，不刷屏）；
+- `draw_overlay` 对 RGB565 帧绝不再做 `to_rgb565` 副本，直绘失败就本帧不叠加；
+- `GC_COLLECT_EVERY=40`、`MEM_LOW_WARN=60000` 内存看门狗。
+
+**顺手修掉的性能问题**（同一块板实测）：`find_apriltags` 是整帧最大开销，
+一条 320x192 横带单次 350~570 ms，而原 `TAG_BAND_H=192` 的 ROI 列表还会给出两条
+重叠横带（y=0 与 y=48），等于同一片画面扫两遍 → 整机只有 3 fps。
+现在 `TAG_BAND_H=120` 切成 y=0/120 两条不重叠（各约 190 ms）、`TAG_SCAN_EVERY=4`，
+并且到站读表（STOP_READ）、掉头、DONE 期间完全不扫 tag，实测约 7~8 fps。
+
+**板端验证（2026-12-07，空镜头场景，非场地实车）**：硬复位后连跑 150 s，
+1150 帧、0 条 error/MEM、`gc.mem_free()` 563936（启动约 570 KB），LCD 逐帧刷新。
+带 tag 的到站/回程行为仍需实车验证（**待实测**）。
+
+**板子被固件 hard fault 卡死时的自救**：串口发 Ctrl-C/Ctrl-D 都无响应时，
+拉高 RTS 150 ms 再拉低即硬复位（本板 CH340 的 RTS 接复位），
+复位后 `/flash/main.py` 会自动重跑；旧脚本备份在 `/flash/main_old.py`。
+
+### 7.7 其它
 
 | 现象 | 处理 |
 |---|---|
@@ -288,7 +327,7 @@ uart1.write(data)
 
 - [ ] 两个脚本在 CanMV IDE 能运行、无语法/内存错误（K210 单板）
 - [ ] LCD 显示正常（识别框/读数/类别/FPS）
-- [ ] SD 卡 `/sd/main.py` 脱机自启正常
+- [ ] 脱机自启正常（**本机这块板没有 SD 卡**：脚本放 `/flash/main.py`，上电/硬复位即运行；旧版留在 `/flash/main_old.py` 备回滚）
 - [ ] 14 字节帧合法（帧头/尾/BCC/字段）——USB-TTL 抓包确认
 - [ ] C10B 解析正常（OLED `cx/size` 连续变化，不冻结）
 - [ ] C50C `K210_control` 响应 `start=0/1/2/3`，方向正确

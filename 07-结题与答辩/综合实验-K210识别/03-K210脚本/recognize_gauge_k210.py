@@ -24,9 +24,10 @@ recognize_gauge_k210.py —— 压力表读数 + AprilTag 识别（K210 / CanMV(
 
 [!] 固件硬限制（已核对 CanMV SDK py_image.c）：
   - find_apriltags 的 ROI 像素数必须 < 65536（L4859 断言）。QVGA 全幅 320x240 =
-    76800 会直接抛异常！所以本脚本 TAG_ROI_MODE=1 时用两条 320x192 横带
-    （61440 < 65536）覆盖全幅；初始化时会打印/自检 ROI 像素数，运行时 try/except
-    兜底，超限自动切“缩小副本”模式。
+    76800 会直接抛异常！所以本脚本 TAG_ROI_MODE=1 时按 TAG_BAND_H=120 竖切成
+    两条 320x120（38400 < 65536）铺满 240 行；单次检测时间基本正比于像素数，
+    板端实测 320x120 约 190 ms、320x192 约 350~570 ms。
+    初始化时会打印/自检 ROI 像素数，运行时 try/except 兜底，超限自动切“缩小副本”模式。
   - get_pixel 在 RGB565 下返回 (r,g,b) 元组；本脚本默认 GRAYSCALE，若把
     USE_GRAYSCALE 改 False，扫描时自动取三通道均值。
   - resize 的灰度非等比缩小在固件里有 bug（x 用 sy 采样），要用缩放请先裁正方形；
@@ -63,10 +64,13 @@ FIX_SENSOR_GAIN = False     # True=固化自动增益/白平衡（灰度阈值�
 # ---------------- AprilTag（老师说的“二维码”） ----------------
 TAG_ENABLE = True
 TAG_FAMILIES = image.TAG36H11   # 可组合：image.TAG36H11 | image.TAG16H5
-TAG_SCAN_EVERY = 3              # 每 N 帧检测一次 tag（省时间；LOCK 期间照常刷新）
-TAG_ROI_MODE = 1                # 1=两条横带 ROI 覆盖全幅（分辨率最好，QVGA 默认）
+TAG_SCAN_EVERY = 4              # 每 N 帧检测一次 tag。板端实测 320x120 单条 190ms、
+                                # 320x192 单条 350~570ms，是整帧最大开销；两条 320x120
+                                # 铺满 240 行 ≈ 380ms/次，N=4 时约 6~7fps。
+                                # 到站读表/掉头期间根本不扫（见 step_frame 的 tag_wanted）
+TAG_ROI_MODE = 1                # 1=横带 ROI 铺满全幅（分辨率最好，QVGA 默认）
                                 # 0=缩小副本（VGA 只能用这个，或用 sensor.set_windowing）
-TAG_BAND_H = 192                # 横带高度：QVGA 320x192=61440 < 65536
+TAG_BAND_H = 120                # 横带高度：QVGA 320x120=38400 < 65536，240/120=2 条铺满
 TAG_DOWNSCALE = 0.5             # ROI_MODE=0 时缩小比例（QVGA->160x120=19200px）
                                 # 运行时会自动再减半，直到缩小后像素 < 65536（见 main）
 TAG_SCALE_ACTIVE = 0.5          # 实际生效的缩小比例（init 时按分辨率自动算）
@@ -131,11 +135,13 @@ DIGITAL_CONFIRM_MIN_CHAR_H_ANY = 12  # 单行字高绝对下限（防止某一�
 DIGITAL_BAD_TEXTS = ('11111', '1111', '11')
 
 # ---------------- 压力表：RGB565 下的灰度处理 ----------------
-GAUGE_GRAY_COPY = True          # RGB565 模式下，指针表检测先转一份灰度副本再跑
-                                # （与灰度路径结果完全一致；代价：QVGA 每次约 76KB+230KB
-                                #   临时分配，帧率高/内存紧时改 False —— 真机 imlib 对
-                                #   RGB565 的 find_circles 正常，只有离线 mock 的近似
-                                #   Hough 在 RGB565 下偏差大）
+GAUGE_GRAY_COPY = True          # 指针表检测先转一份灰度图再跑（PC 与灰度基线一致）。
+                                # 板端实测（MicroPython v1.0.5-19, Embedfire_CAM_Board）：
+                                #   img.to_grayscale(copy=True) 必抛
+                                #   "Out of normal MicroPython Heap Memory"（堆剩 560KB
+                                #   也一样），但 img.copy() / copy(roi) 都正常 ——
+                                #   所以实现改成"先 img.copy() 再原地转灰"，绕开这条坏通路；
+                                #   两步都失败才会永久降级为 RGB565 直检（只报一次）。
 
 # ---------------- 压力表：表盘圆 ----------------
 GAUGE_ENABLE = True
@@ -255,12 +261,14 @@ SEND_PERIOD_MS = 50             # 20Hz 发送节拍
 
 # ---------------- 调试 ----------------
 PRINT_EVERY = 10                # 每 N 帧 print 一次
-GC_COLLECT_EVERY = 0            # >0 时每 N 帧 gc.collect()（长时间运行防碎片）
+GC_COLLECT_EVERY = 40           # 每 N 帧 gc.collect()（板端实测长跑必须开：本固件
+                                # 的 snapshot/copy 会在 GC 堆上留碎片，不主动收会逐步
+                                # 逼近 "Out of normal MicroPython Heap Memory"）
+MEM_LOW_WARN = 60000            # 空闲堆低于该值时报一次并强制 gc
 DEBUG_DRAW_PROFILE = False      # True 时在 LCD 下方画指针暗比例曲线（调参用）
-DRAW_ON_RGB565 = False          # False=直接在灰度图上画（省内存；固件会把彩色转灰度，
-                                #       所以 LCD 上叠加是灰阶的）
-                                # True =先转 RGB565 副本再画（LCD 叠加是彩色的，
-                                #       代价：每帧多一次 QVGA 153KB 分配）
+DRAW_ON_RGB565 = False          # False=直接在原图上画（RGB565 传感器下就是彩色叠加）
+                                # True =先转 RGB565 副本再画（只对灰度图有意义；板端实测
+                                #       这版固件 to_rgb565(copy=True) 会 MemoryError）
 
 # ============================================================================
 # ============================ 全局状态 ======================================
@@ -292,6 +300,7 @@ FRAC_BUF = []
 g_send_tick = 0          # 定时器中断只置这个标志
 g_uart = None
 g_clock = None
+g_print_t0 = 0           # 上次打印的时刻（算平均 fps 用）
 
 g_state = STATE_SEARCH
 g_value_hist = []        # 最近若干个有效读数（MPa，有符号）
@@ -516,7 +525,9 @@ def build_frame(follow_x, follow_y, size, start_code):
 def _tag_rois():
     """返回 AprilTag 检测用的 ROI 列表（每个 ROI 像素数必须 < 65536）。
 
-    QVGA：两条 320x192 横带（y=0 与 y=48）重叠覆盖 0..240，全幅分辨率不降。
+    QVGA：竖向切 240/TAG_BAND_H 条横带，首尾相接覆盖 0..240，不重叠。
+    板端实测单条 320x120 约 190 ms（按像素线性），所以横带越矮越好，只要
+    单条像素 < 64K 且能把画面铺满。
     VGA ：640 宽下任何横带都超 64K，改用“缩小副本”模式（TAG_ROI_MODE 自动改 0）。
     """
     band = TAG_BAND_H
@@ -527,14 +538,13 @@ def _tag_rois():
         band = (65536 // W) - 4
     ys = []
     y = 0
-    step = max(1, H - band)
-    while y + band < H:
+    while y + band <= H:
         ys.append(y)
-        y += step
+        y += band
     if not ys:
         ys = [0]
-    if ys[-1] + band < H - 1:
-        ys.append(H - band)
+    if ys[-1] + band < H:
+        ys.append(H - band)     # 最后一条不满高的带，贴底对齐（与上一条略重叠）
     return [(0, yy, W, band) for yy in ys]
 
 
@@ -1904,6 +1914,12 @@ def median_of(values):
     return s[n // 2]
 
 
+def _disable_gray_copy():
+    """灰度副本不可用（本机固件 copy=True 通路失效）时永久关闭，只报一次。"""
+    global GAUGE_GRAY_COPY
+    GAUGE_GRAY_COPY = False
+
+
 def gauge_step(img):
     """一帧压力表处理：找圆 -> 选圆 -> 扫指针 -> 更新状态机。
 
@@ -1922,17 +1938,25 @@ def gauge_step(img):
     gimg = img
     if (not USE_GRAYSCALE) and GAUGE_GRAY_COPY:
         try:
-            # 真固件：to_grayscale(copy=True)（copy=True 必须给，否则原地转会 assert）；
-            # 离线仿真 mock 不接受 copy 参数，退回无参调用。
+            # 板端实测（2026-12-07）：本固件 to_grayscale(copy=True) 必抛 MemoryError，
+            # 但 img.copy() 正常 → 先复制一份再原地转灰，等价且不碰原帧
+            src = None
             try:
+                src = img.copy()
+            except Exception:
+                src = None
+            if src is not None:
+                gimg = src.to_grayscale()
+                src = None
+            else:
                 gimg = img.to_grayscale(copy=True)
-            except TypeError:
-                gimg = img.to_grayscale()
             g_gauge_gray = True
         except Exception as e:
-            print('gauge gray copy error:', e)
+            # 两条路都不通：永久降级为 RGB565 直检，避免每帧报错刷屏
+            print('gauge gray copy error, 永久改用 RGB565 直检:', e)
             gimg = img
             g_gauge_gray = False
+            _disable_gray_copy()
     else:
         g_gauge_gray = USE_GRAYSCALE
 
@@ -2335,9 +2359,10 @@ def _to_rgb565_copy(img):
 def draw_overlay(img, gauge_res, tag_list, line_info, fps):
     """LCD 叠加入口，返回要送 LCD 的图像。
 
-    默认直接在灰度原图上画（K210 固件支持灰度高/彩色 color 自动转换）。
-    万一固件灰度绘制异常（例如离线仿真 mock 的限制），自动退回“先转 RGB565
-    副本再画”的模式（会多一次 QVGA 153KB 分配，所以只做兜底）。
+    默认直接在原图上画。只有“灰度图 + 固件灰度高不能画彩色”这种情况才退回
+    “先转 RGB565 副本再画”；RGB565 图像绝不做这件事——板端实测这版固件
+    to_rgb565(copy=True) 与 to_grayscale(copy=True) 都会抛
+    "Out of normal MicroPython Heap Memory"，这也是 2026-12-07 画面卡死的直接原因。
     """
     global g_draw_rgb
     if not DRAW_ON_RGB565 and not g_draw_rgb:
@@ -2345,8 +2370,13 @@ def draw_overlay(img, gauge_res, tag_list, line_info, fps):
             _draw_core(img, gauge_res, tag_list, line_info, fps)
             return img
         except Exception as e:
+            if img.format() == 2:       # 2 == RGB565，没有可转的东西
+                print('draw error（RGB565 直绘失败，本帧不叠加）:', e)
+                return img
             g_draw_rgb = True
             print('灰度直绘失败，改用 RGB565 副本绘制:', e)
+    if img.format() == 2:
+        return img
     canvas = _to_rgb565_copy(img)
     _draw_core(canvas, gauge_res, tag_list, line_info, fps)
     return canvas
@@ -2397,8 +2427,14 @@ def step_frame(img):
         print('gauge/line error:', e)
 
     # ② AprilTag（每 TAG_SCAN_EVERY 帧一次；偶尔漏检时保持 TAG_KEEP_FRAMES 帧）
+    # 板端实测（2026-12-07，QVGA RGB565）：一条 320x192 横带的 find_apriltags
+    # 单次 350~570 ms（320x120 约 190 ms、160x64 约 75 ms，基本按像素数线性），
+    # 它是整帧耗时的大头。所以只在“要找站/回原点”的状态里扫：
+    # 到站读表（STOP_READ）、掉头、DONE 期间扫 tag 纯属浪费，直接跳过。
+    tag_wanted = TAG_ENABLE and (g_mission_state in
+                                 (MISSION_SEARCH, MISSION_RESUME, MISSION_RETURN))
     try:
-        if TAG_ENABLE and (g_frame_count % TAG_SCAN_EVERY == 0):
+        if tag_wanted and (g_frame_count % TAG_SCAN_EVERY == 0):
             tag_fresh = True
             new_tags = detect_tags(img)
             if new_tags:
@@ -2453,7 +2489,7 @@ def step_frame(img):
 
 
 def main():
-    global W, H, g_clock, g_tag_list, g_tag_hold, g_qr_payload
+    global W, H, g_clock, g_tag_list, g_tag_hold, g_qr_payload, g_print_t0
     global g_frame_count, g_value_hist, g_send_tick, TAG_ROI_MODE, TAG_SCALE_ACTIVE
     global g_state, g_lock_value, g_lost_count, g_last_circle
     global g_mission_state, g_mission_frame, g_mission_station_count
@@ -2557,9 +2593,17 @@ def main():
             print('draw error:', e)
 
         # 打印同步（每 PRINT_EVERY 帧）
+        # fps 用两次打印之间的实测平均：单帧 fps 会被 tag 扫描帧拉成 2fps、
+        # 无 tag 帧冲到 50fps，跳来跳去没法看，平均值才是调参该看的数。
         if PRINT_EVERY > 0 and (g_frame_count % PRINT_EVERY == 0):
             mission_name = mission_name_of(g_mission_state)
             gauge_res = info['gauge']
+            now_ms = time.ticks_ms()
+            if g_print_t0:
+                avg_fps = PRINT_EVERY * 1000.0 / max(1, time.ticks_diff(now_ms, g_print_t0))
+            else:
+                avg_fps = g_clock.fps()
+            g_print_t0 = now_ms
             print('[%5d] mission=%s state=%s P=%.3fMPa R=%d prom=%.2f cand=%d '
                   'needle=%.1fdeg tag=%s D=%s line=%s fps=%.1f'
                   % (g_frame_count, mission_name,
@@ -2570,7 +2614,7 @@ def main():
                      g_tag_list[0][0] if g_tag_list else '-',
                      g_digital_confirmed if g_digital_confirmed else
                      (('~' + ' '.join(g_digital_texts)) if g_digital_texts else '-'),
-                     str(info['line']), g_clock.fps()))
+                     str(info['line']), avg_fps))
 
         # 可选 GC（长时间运行防堆碎片）
         if GC_COLLECT_EVERY > 0 and (g_frame_count % GC_COLLECT_EVERY == 0):
@@ -2579,6 +2623,17 @@ def main():
                 gc.collect()
             except Exception:
                 pass
+
+        # 内存看门狗：本固件在堆紧张时只会抛异常，不会自动救；提前收一次
+        try:
+            import gc
+            if gc.mem_free() < MEM_LOW_WARN:
+                gc.collect()
+                if PRINT_EVERY > 0 and (g_frame_count % PRINT_EVERY == 0):
+                    print('[MEM] low heap %d -> after gc %d'
+                          % (MEM_LOW_WARN, gc.mem_free()))
+        except Exception:
+            pass
 
 
 if __name__ == '__main__':

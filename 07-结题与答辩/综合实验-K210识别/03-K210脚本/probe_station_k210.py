@@ -9,11 +9,13 @@
 
 它做三件事，不做任何控制（不发串口、不动底盘）：
   1. 连续采样 N 帧：打印 AprilTag id / 外接框边长 / 中心，数字表每行 text+char_h；
-  2. 存 3 张 QVGA 原始帧和 1 张 VGA 原始帧到 SD 卡 /sd/probe_station/；
+  2. 存 3 张 QVGA 原始帧和 1 张 VGA 原始帧到 SD 卡（有卡时 /sd/probe_station/，
+     **没插卡就自动存 /flash/probe_station/**，2026-12-07 确认手上这块板无卡）；
   3. 结束时打印汇总（边长中位数/最小最大值、字高、窗口宽度），可以直接照抄。
 
 依赖：同目录的 recognize_gauge_k210.py（只 import 函数，不触发它的 main）。
-      两个文件都放在 SD 卡根目录，本脚本改名为 main.py 或者 IDE 里直接运行。
+      两个文件放在同一目录（SD 卡根目录，或本板无卡时的 /flash 根目录），
+      本脚本改名为 main.py 或者 IDE 里直接运行。
 
 注意：不写死任何测量值；表还没摆好、tag 还没贴就只说"未检测到"。
 """
@@ -24,10 +26,18 @@ import time
 import sensor
 import lcd
 
-import recognize_gauge_k210 as rg
+try:
+    import recognize_gauge_k210 as rg
+except ImportError:
+    # 板子上主脚本通常就叫 main.py，直接复用它的函数
+    import main as rg
 
 SAMPLES = 20            # 采多少帧
 SAVE_DIR = '/sd/probe_station'
+try:
+    os.listdir('/sd')
+except Exception:
+    SAVE_DIR = '/flash/probe_station'   # 本板无 SD 卡，退回 flash
 SAVE_QVGA = 3           # 存几张 QVGA
 SAVE_VGA = True         # 额外存一张 VGA（看 tag 远景细节）
 
@@ -76,11 +86,17 @@ def scan_once(tag_sizes, tag_ids, row_h, row_texts):
 
 
 def main():
+    global SAVE_DIR
     lcd.init()
     try:
         os.makedirs(SAVE_DIR)
     except Exception:
-        pass
+        # /sd 没挂载（本板无卡）时退回 /flash
+        SAVE_DIR = '/flash/probe_station'
+        try:
+            os.makedirs(SAVE_DIR)
+        except Exception:
+            pass
 
     print('=' * 50)
     print('probe_station_k210.py  到站几何标定')

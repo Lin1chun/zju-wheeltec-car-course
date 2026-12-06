@@ -133,6 +133,8 @@ def main():
                     help='把脚本里 DIGITAL_ONLY_AT_STATION 置 False（单图调数字表用）')
     ap.add_argument('--force-gauge', action='store_true',
                     help='把脚本里 MISSION_GAUGE_ONLY_AT_STATION 置 False')
+    ap.add_argument('--force-gray-copy', action='store_true',
+                    help='把 GAUGE_GRAY_COPY 置 True（对比 RGB565 直检与灰度副本）')
     args = ap.parse_args()
 
     script_path = os.path.abspath(args.script)
@@ -148,17 +150,22 @@ def main():
 
     src = open(script_path, encoding='utf-8', errors='replace').read()
     # 调试开关：任务状态门控默认只在 STOP_READ 扫描，单图跑的仿真里状态机停在 SEARCH，
-    # 数字表/指针表永远不会被调用 → 这里允许把门控关掉，只用于单独调识别
-    for flag, macro in ((args.force_digital, 'DIGITAL_ONLY_AT_STATION'),
-                        (args.force_gauge, 'MISSION_GAUGE_ONLY_AT_STATION')):
+    # 数字表/指针表永远不会被调用 → 这里允许把门控关掉，只用于单独调识别。
+    # 只改本进程内编译的那份源码，不落盘。
+    edits = ((args.force_digital, 'DIGITAL_ONLY_AT_STATION', 'True', 'False'),
+             (args.force_gauge, 'MISSION_GAUGE_ONLY_AT_STATION', 'True', 'False'),
+             (args.force_gray_copy, 'GAUGE_GRAY_COPY', 'False', 'True'))
+    for flag, macro, old_v, new_v in edits:
         if not flag:
             continue
-        old = '%s = True' % macro
-        if src.count(old) != 1:
-            print('[run] 警告：%s 在脚本里出现 %d 次，未改动' % (macro, src.count(old)))
+        old = '%s = %s' % (macro, old_v)
+        cnt = src.count(old)
+        if cnt < 1:
+            print('[run] 警告：脚本里没有 %s = %s，未改动' % (macro, old_v))
             continue
-        src = src.replace(old, '%s = False' % macro)
-        print('[run] 已关闭门控 %s（仅本仿真进程）' % macro)
+        # 只改第一处（CONFIG 段在文件靠前；函数体里的同名赋值不动）
+        src = src.replace(old, '%s = %s' % (macro, new_v), 1)
+        print('[run] 已把 %s 置 %s（仅本仿真进程，原有 %d 处）' % (macro, new_v, cnt))
     code = compile(src, script_path, 'exec')
     g = {'__name__': '__main__', '__file__': script_path}
     error = None
