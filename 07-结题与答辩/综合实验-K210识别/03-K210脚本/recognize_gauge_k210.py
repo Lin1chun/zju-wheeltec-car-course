@@ -201,10 +201,10 @@ NEEDLE_FINE_STEP = 1            # 细扫步长 1°
 NEEDLE_VALID_FRAC = 0.40        # 指针方向暗比例 >= 该值才算有效
 PROMINENCE_MIN = 0.30           # 突出度（峰值暗比例-平均暗比例）下限，防把噪点当指针
 # ---------------- 压力表：表盘外观校验（防把二维码盒子/噪点圆当表盘） ----------------
-FACE_BRIGHT_MIN = 110           # 表盘“白面”亮度下限（灰度 0-255）
+FACE_BRIGHT_MIN = 70           # 表盘“白面”亮度下限（灰度 0-255）
 FACE_BRIGHT_FRAC = 0.55         # 面环上亮像素比例下限（数字/指针/反光占少数）
-BEZEL_DARK_FRAC = 0.35          # 表圈环上暗像素比例下限（黑表圈）
-DIAL_CONTRAST_MIN = 25          # 面环平均亮度 - 圈环平均亮度 的下限
+BEZEL_DARK_FRAC = 0.20          # 表圈环上暗像素比例下限（黑表圈）
+DIAL_CONTRAST_MIN = 10          # 面环平均亮度 - 圈环平均亮度 的下限
 
 # ---------------- 读数映射（标定常数） ----------------
 CAL_ZERO_DEG = 225.0            # 0 MPa 对应的屏幕角度（12点=0°，顺时针）
@@ -782,6 +782,9 @@ def find_circle_candidates_adaptive(img):
             d = g_like_detail
             print('[GAUGE] raw (%d,%d,R=%d) ok=%d 亮面=%.2f 暗圈=%.2f 面=%d 圈=%d'
                   % (c[0], c[1], c[2], 1 if ok else 0, d[0], d[1], fm, bm))
+    if any(c[2] >= CIRCLE_MIN_DIAL_R for c in cands):
+        # 已经有“表盘尺寸”的候选：不管外观过没过，都不再降阈值重扫（省 0.5s/帧）
+        return cands
     if _any_dial_like(img, cands):
         return cands
     for th in CIRCLE_THRESHOLD_LADDER:
@@ -1976,7 +1979,7 @@ def dial_likeness(img, cx, cy, r):
     face_sum = 0.0
     face_bright = 0
     bez_sum = 0.0
-    bez_dark = 0
+    bez_vals = []
     for k in range(n):
         a = 2.0 * math.pi * k / n
         s = math.sin(a)
@@ -2005,11 +2008,19 @@ def dial_likeness(img, cx, cy, r):
             elif not g_gauge_gray:
                 v = (v[0] + v[1] + v[2]) // 3
         bez_sum += v
-        if v < DARK_THRESH:
-            bez_dark += 1
+        bez_vals.append(v)
     global g_like_detail
     face_mean = face_sum / n
     bez_mean = bez_sum / n
+    # 暗光下自动曝光会把整体亮度往下压，用“比白面暗 28%”做相对判据，
+    # 比固定 90 更抗曝光浮动；黑白分明的表盘在两种光照下都过。
+    dark_thr = face_mean * 0.72
+    if dark_thr < DARK_THRESH:
+        dark_thr = DARK_THRESH
+    bez_dark = 0
+    for v in bez_vals:
+        if v < dark_thr:
+            bez_dark += 1
     fb = float(face_bright) / n
     bd = float(bez_dark) / n
     ok = (fb >= FACE_BRIGHT_FRAC and bd >= BEZEL_DARK_FRAC and
