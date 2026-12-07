@@ -144,7 +144,8 @@ DIGITAL_CONFIRM_MIN_CHAR_H_ANY = 12  # 单行字高绝对下限（防止某一�
 DIGITAL_BAD_TEXTS = ('11111', '1111', '11')
 
 # ---------------- 压力表：RGB565 下的灰度处理 ----------------
-GAUGE_GRAY_COPY = True          # 指针表检测先转一份灰度图再跑（PC 与灰度基线一致）。
+GAUGE_GRAY_COPY = False         # 2026-12-07 实测：每帧 img.copy()+to_grayscale 会吃 76KB，
+                                # 跑 ~150 帧后堆耗尽 → fb_alloc fail / 画面变黑。改成 RGB565 直检。
                                 # 板端实测（MicroPython v1.0.5-19, Embedfire_CAM_Board）：
                                 #   img.to_grayscale(copy=True) 必抛
                                 #   "Out of normal MicroPython Heap Memory"（堆剩 560KB
