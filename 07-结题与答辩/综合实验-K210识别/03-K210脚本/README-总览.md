@@ -343,9 +343,12 @@ uart1.write(data)
 抢进 `>>>`，再 `exec(open('/flash/main.py').read())` 手动启动，
 脚本照常跑到 5~7 fps、LCD 逐帧刷新，跑机期间无 error。
 
-**待办**：断电重上电（拔插 USB，真正断 5 V）后再看自启是否恢复。
-若换电后仍卡在同一行，按硬件方向查（FPC 排线接触、相机模组、供电），
-不要再往脚本里找原因。
+**已解决（2026-12-07 晚，断电重上电后复核）**：拔插 USB 真正断一次 5 V 后，
+自启恢复正常——`/flash/main.py` 正常打印横幅并进主循环，连跑 1410 帧、
+0 条 error、0 条 `fb_alloc`，fps 4.8~7.3，`line=(148,216,1560)` 有正常输出。
+所以这个卡点是"同一会话里反复 Ctrl-C 打断 boot + 反复复位"攒出来的中间态，
+不是硬件坏、也不是脚本问题；下次遇到先断电重上电，别急着换排线。
+若断电后仍卡在同一行，才按硬件方向查（FPC 排线、相机模组、供电）。
 
 **SPIFFS 瞬时错误**：连续整文件覆盖 `/flash/main.py`（109 KB）多轮后出现过
 `[CanMV]:SPIFFS Error Code -10007`，`os.remove` 抛 `OSError: 24`、
@@ -353,15 +356,18 @@ uart1.write(data)
 重启后同一批操作立刻成功。所以改板上的大文件时，先写到新名字
 （`/flash/main_new.py`）再 `os.remove` + `os.rename` 替换，不要反复原地覆盖。
 
-**长跑约 1000 帧后 `fb_alloc` 池耗尽（2026-12-07 板端实测，未修）**：手动启动连续跑约
-1000 帧后，控制台每帧刷 `line find_blobs error: Too many fb_alloc! no space save!`
-和 `tag detect error: Too many fb_alloc! no space save!`，线检测与 tag 检测全部失败，
+**`fb_alloc` 池被"反复打断的跑"耗干（2026-12-07 板端实测，已定性）**：
+同一上电会话里用 Ctrl-C 掐断脚本、再 `exec` 重起几轮之后，控制台开始每帧刷
+`line find_blobs error: Too many fb_alloc! no space save!` 和
+`tag detect error: Too many fb_alloc! no space save!`，线检测与 tag 检测全部失败，
 打印的 fps 反而飙到 29~30（识别都快速失败，帧就"变快"了）。这是 imlib 的
 `fb_alloc` 帧缓冲池，和 `gc` 堆是两套东西（那次 `gc.mem_free()` 一直正常），
-Python 层没有释放/查询接口（`dir(image)` 里只有 `font_free`）。
-对现场的含义：不重启连跑两三分钟，识别会自己"瞎掉"，而 LCD 还在动，很像卡死。
-待办：两条 320x136 带改成每帧只扫一条（轮换），或改 `TAG_ROI_MODE=0` 的
-0.5 倍小图单次分配，再跑 1000+ 帧确认不再耗尽。
+Python 层没有释放/查询接口（`dir(image)` 里只有 `font_free`），掐断时没释放的
+缓冲回不来，只能重启。
+
+断电重上电后同参数连跑 1410 帧、0 条 `fb_alloc`、0 条 error，说明**正常长跑不漏**，
+是"打断式调试"攒出来的。现场含义：整机跑起来后不要用 Ctrl-C 反复掐脚本；
+真要改脚本就断电重上电。调脚本时若看到这条 error，直接重启再看。
 
 ### 7.8 其它
 
