@@ -353,6 +353,16 @@ uart1.write(data)
 重启后同一批操作立刻成功。所以改板上的大文件时，先写到新名字
 （`/flash/main_new.py`）再 `os.remove` + `os.rename` 替换，不要反复原地覆盖。
 
+**长跑约 1000 帧后 `fb_alloc` 池耗尽（2026-12-07 板端实测，未修）**：手动启动连续跑约
+1000 帧后，控制台每帧刷 `line find_blobs error: Too many fb_alloc! no space save!`
+和 `tag detect error: Too many fb_alloc! no space save!`，线检测与 tag 检测全部失败，
+打印的 fps 反而飙到 29~30（识别都快速失败，帧就"变快"了）。这是 imlib 的
+`fb_alloc` 帧缓冲池，和 `gc` 堆是两套东西（那次 `gc.mem_free()` 一直正常），
+Python 层没有释放/查询接口（`dir(image)` 里只有 `font_free`）。
+对现场的含义：不重启连跑两三分钟，识别会自己"瞎掉"，而 LCD 还在动，很像卡死。
+待办：两条 320x136 带改成每帧只扫一条（轮换），或改 `TAG_ROI_MODE=0` 的
+0.5 倍小图单次分配，再跑 1000+ 帧确认不再耗尽。
+
 ### 7.8 其它
 
 | 现象 | 处理 |
