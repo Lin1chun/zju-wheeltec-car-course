@@ -319,7 +319,41 @@ uart1.write(data)
 拉高 RTS 150 ms 再拉低即硬复位（本板 CH340 的 RTS 接复位），
 复位后 `/flash/main.py` 会自动重跑；旧脚本备份在 `/flash/main_old.py`。
 
-### 7.7 其它
+### 7.7 复位后卡在固件 boot.py 的相机初始化（2026-12-07 晚，待断电复核）
+
+**现象**：RTS 硬复位（或按板载 reset）后串口只打到
+`init i2c:2 freq:100000` / `[CANMV]: find ov2640` / `[CANMV]: find ov sensor`
+就再无输出，LCD 停在黑屏或旧帧，`/flash/main.py` 一行都不执行。
+
+**排除过程（都在板上做过，不是推测）**：
+
+- 把 `/flash/main.py` 换成 112 字节的 `print('HELLO_FROM_MAIN')` 再复位 →
+  仍然卡在同一行，与主脚本无关；
+- 从 REPL 手动跑完整脚本 → 横幅正常打印、5~8.7 fps、0 报错，摄像头/LCD/UART 全好；
+- `lcd.init()` 连调两次、`sensor.reset(dual_buff=1)` 连调两次都正常返回；
+- `/flash/config.json`、`freq.conf` 内容正常；SPIFFS 重启后读写正常
+  （`statvfs` 21 块用 3 块）。
+
+**结论**：卡点在固件内置的 `boot.py`（不在文件系统里，`os.listdir('/')` 只有
+`flash` 和 `sd`，没有 boot.py），它在跑到我们脚本之前就停住了，改脚本改不到它。
+反复 Ctrl-C 打断 boot 拿到的 traceback 落在 `boot.py line 131/151`，
+正好是相机初始化那一段。
+
+**现场绕过（已验证可用）**：复位后立刻连发 Ctrl-C（`\x03`，约 45 次 × 100 ms）
+抢进 `>>>`，再 `exec(open('/flash/main.py').read())` 手动启动，
+脚本照常跑到 5~7 fps、LCD 逐帧刷新，跑机期间无 error。
+
+**待办**：断电重上电（拔插 USB，真正断 5 V）后再看自启是否恢复。
+若换电后仍卡在同一行，按硬件方向查（FPC 排线接触、相机模组、供电），
+不要再往脚本里找原因。
+
+**SPIFFS 瞬时错误**：连续整文件覆盖 `/flash/main.py`（109 KB）多轮后出现过
+`[CanMV]:SPIFFS Error Code -10007`，`os.remove` 抛 `OSError: 24`、
+`open(...,'w')` 抛 `OSError: [Errno 2] ENOENT`，但读文件与 `statvfs` 都正常；
+重启后同一批操作立刻成功。所以改板上的大文件时，先写到新名字
+（`/flash/main_new.py`）再 `os.remove` + `os.rename` 替换，不要反复原地覆盖。
+
+### 7.8 其它
 
 | 现象 | 处理 |
 |---|---|
