@@ -257,6 +257,13 @@ MISSION_STATION_REQUIRE_GAUGE = True  # 到站读数=数字表(45%)+指针表(5%
 MISSION_GAUGE_ONLY_AT_STATION = True  # 巡线/掉头阶段不扫指针表，省下 ~1800 get_pixel
 DIGITAL_ONLY_AT_STATION = True        # 数字表只在 STOP_READ 扫；单独调数字表时改 False
 
+# 到站标定模式（2026-12-07 加）：True 时每 PRINT_EVERY 帧额外打印一行 [CAL]，
+# 把要手抄的数一次给齐——tag 外接框宽高/中心、数字表每行 text+窗宽+字高。
+# 现场做法：车停到读表位 → 把此项改 True → 跑 10 秒 → 抄 [CAL] 行 → 填回
+# MISSION_TAG_STOP_SIZE / MISSION_ORIGIN_TAG_STOP_SIZE / DIGITAL_CONFIRM_MIN_CHAR_H。
+# 不开这个开关也能从普通行看 tag/D，但看不到字高和框宽。
+CALIB_MODE = False
+
 # ---------------- 串口 ----------------
 UART_TX_PIN = 1                 # K210 UART1_TX -> C10B USART1_RX
 UART_RX_PIN = 0                 # K210 UART1_RX <- C10B USART1_TX
@@ -2623,6 +2630,30 @@ def main():
                      g_digital_confirmed if g_digital_confirmed else
                      (('~' + ' '.join(g_digital_texts)) if g_digital_texts else '-'),
                      str(info['line']), avg_fps))
+
+            # 标定模式：把要手抄的数单独打一行（tag 框、数字表字高、窗宽）
+            if CALIB_MODE:
+                if g_tag_list:
+                    tid = g_tag_list[0][0]
+                    tcx = g_tag_list[0][1]
+                    tcy = g_tag_list[0][2]
+                    cs = g_tag_list[0][3]
+                    xs = [p[0] for p in cs]
+                    ys = [p[1] for p in cs]
+                    tw = max(xs) - min(xs)
+                    th = max(ys) - min(ys)
+                else:
+                    tid, tcx, tcy, tw, th = '-', 0, 0, 0, 0
+                cells = []
+                for r in g_digital_rows:
+                    bx = r.get('bbox', (0, 0, 0, 0))
+                    cells.append('%s=%s win=%dx%d char_h=%.1f' %
+                                 (r.get('row_name'), r.get('text'),
+                                  bx[2], bx[3], r.get('char_h', 0)))
+                print('[CAL] tag=%s box=%dx%d center=(%d,%d) D=%s | %s'
+                      % (tid, tw, th, tcx, tcy,
+                         g_digital_value if g_digital_value else '-',
+                         ' ; '.join(cells) if cells else 'digit=none'))
 
         # 可选 GC（长时间运行防堆碎片）
         if GC_COLLECT_EVERY > 0 and (g_frame_count % GC_COLLECT_EVERY == 0):

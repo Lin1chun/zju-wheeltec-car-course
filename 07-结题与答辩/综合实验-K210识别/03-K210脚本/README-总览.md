@@ -350,11 +350,14 @@ uart1.write(data)
 不是硬件坏、也不是脚本问题；下次遇到先断电重上电，别急着换排线。
 若断电后仍卡在同一行，才按硬件方向查（FPC 排线、相机模组、供电）。
 
-**SPIFFS 瞬时错误**：连续整文件覆盖 `/flash/main.py`（109 KB）多轮后出现过
+**SPIFFS 瞬时错误**：连续整文件覆盖 `/flash/main.py`（109~111 KB）多轮后出现过
 `[CanMV]:SPIFFS Error Code -10007`，`os.remove` 抛 `OSError: 24`、
-`open(...,'w')` 抛 `OSError: [Errno 2] ENOENT`，但读文件与 `statvfs` 都正常；
-重启后同一批操作立刻成功。所以改板上的大文件时，先写到新名字
-（`/flash/main_new.py`）再 `os.remove` + `os.rename` 替换，不要反复原地覆盖。
+`open(...,'w')` 抛 `OSError: [Errno 2] ENOENT`，但读文件与 `statvfs` 都正常
+（21 块只用 3~4 块，不是空间满）。**不用拔电**：在 REPL 里发
+`import machine; machine.reset()` 软复位，起来后同一批删除/改名立刻成功
+（2026-12-07 晚验证两次）。所以改板上的大文件固定走这条路：写到新名字
+（`/flash/main_new.py`）→ 校验字节数 → `os.remove` 旧名 → `os.rename`，
+中途报 SPIFFS 就 `machine.reset()` 再来，不要反复原地覆盖。
 
 **`fb_alloc` 池被"反复打断的跑"耗干（2026-12-07 板端实测，已定性）**：
 同一上电会话里用 Ctrl-C 掐断脚本、再 `exec` 重起几轮之后，控制台开始每帧刷
