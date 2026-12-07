@@ -158,6 +158,9 @@ CIRCLE_ENABLE = True            # True=用 image.find_circles（推荐，真机�
 CIRCLE_ROI = None               # None=全幅；也可 (x, y, w, h) 限定搜索区域
 CIRCLE_X_STRIDE = 2             # 边缘扫描横向步长（越大越块，越小越稳）
 CIRCLE_Y_STRIDE = 1             # 纵向步长
+CIRCLE_THRESHOLD_LADDER = (1400, 1000, 700)  # 暗光下逐级降投票阈值重扫（只在没有合格表盘圆时）
+CIRCLE_MIN_DIAL_R = 30          # 参与“表盘”判定的最小半径：再小就是表盘内圈/刻度圈，不是表
+CIRCLE_SMOOTH_N = 3             # 表盘圆心/半径取最近 N 帧中位数，压住暗光下的边框跳动
 CIRCLE_THRESHOLD = 2000         # 边缘/投票阈值（OpenMV 默认 2000；光照差可降到
                                 # 1500~1800，虚警多则升到 2500~3000）
 CIRCLE_X_MARGIN = 10            # 同心候选合并的 x 容差（px）
@@ -327,6 +330,8 @@ g_value_hist = []        # 最近若干个有效读数（MPa，有符号）
 g_lock_value = 0.0       # LOCK 时显示/上报的读数
 g_lost_count = 0         # 连续无效帧计数
 g_last_circle = None     # 上一次有效读数用的表盘圆 (cx, cy, r)，用于优先选同一个圆
+g_circle_hist = []       # 最近几帧接受的表盘圆，用于中位数平滑（压边框抖动）
+g_like_detail = (0.0, 0.0, 0.0, 0.0)  # 上次数表盘外观的分项：(亮面比例, 暗圈比例, 面均值, 圈均值)
 
 g_cand_count = 0         # 本帧候选圆数量（LCD 调试用）
 g_prominence = 0.0       # 本帧指针突出度
@@ -645,13 +650,18 @@ def _circle_params():
     return r_min, r_max
 
 
-def find_circle_candidates(img):
-    """找表盘圆候选：优先 image.find_circles，失败回退亮区 blob 近圆筛选。"""
+def find_circle_candidates(img, threshold=None):
+    """找表盘圆候选：优先 image.find_circles，失败回退亮区 blob 近圆筛选。
+
+    threshold 可覆盖 CIRCLE_THRESHOLD：暗光下边缘对比弱、Hough 投票分变小，
+    用低阈值重扫能把同一个表盘捞回来，但会多出假圆——所以只做兜底，不常开。
+    """
     cands = []
     if CIRCLE_ENABLE:
         r_min, r_max = _circle_params()
+        thr = CIRCLE_THRESHOLD if threshold is None else threshold
         kw = {'x_stride': CIRCLE_X_STRIDE, 'y_stride': CIRCLE_Y_STRIDE,
-              'threshold': CIRCLE_THRESHOLD,
+              'threshold': thr,
               'x_margin': CIRCLE_X_MARGIN, 'y_margin': CIRCLE_Y_MARGIN,
               'r_margin': CIRCLE_R_MARGIN,
               'r_min': r_min, 'r_max': r_max, 'r_step': CIRCLE_R_STEP}
@@ -749,6 +759,89 @@ def pick_circle(cands):
         if score > best_score:
             best_score, best = score, c
     return best
+
+
+def _any_dial_like(img, cands):
+    for c in cands:
+        ok, fm, bm = dial_likeness(img, c[0], c[1], c[2])
+        if ok:
+            return True
+    return False
+
+
+def find_circle_candidates_adaptive(img):
+    """当前阈值找不到“像表盘的圆”时，逐级降阈值重扫（暗光兜底）。
+
+    正常光照第一轮就有合格圆，不会多花时间；只有变暗、模糊、反光不足时
+    才多跑 1~2 次 Hough。返回候选列表（可能跨阈值累积）。
+    """
+    cands = find_circle_candidates(img)
+    if CALIB_MODE and (g_frame_count % 20) < 2 and cands:
+        for c in sorted(cands, key=lambda t: -t[2])[:3]:
+            ok, fm, bm = dial_likeness(img, c[0], c[1], c[2])
+            d = g_like_detail
+            print('[GAUGE] raw (%d,%d,R=%d) ok=%d 亮面=%.2f 暗圈=%.2f 面=%d 圈=%d'
+                  % (c[0], c[1], c[2], 1 if ok else 0, d[0], d[1], fm, bm))
+    if _any_dial_like(img, cands):
+        return cands
+    for th in CIRCLE_THRESHOLD_LADDER:
+        extra = find_circle_candidates(img, threshold=th)
+        for c in extra:
+            if c not in cands:
+                cands.append(c)
+        if _any_dial_like(img, cands):
+            print('[GAUGE] 降阈值重扫 thr=%d cands=%d' % (th, len(cands)))
+            break
+    else:
+        # 全部阈值都没通过外观闸：把最大的 3 个候选的分项打出来（标定用）
+        if cands and (g_frame_count % 10) < 2:
+            for c in sorted(cands, key=lambda t: -t[2])[:3]:
+                ok, fm, bm = dial_likeness(img, c[0], c[1], c[2])
+                d = g_like_detail
+                print('[GAUGE] cand (%d,%d,R=%d) ok=%d 亮面=%.2f 暗圈=%.2f 面=%d 圈=%d'
+                      % (c[0], c[1], c[2], 1 if ok else 0, d[0], d[1], fm, bm))
+    return cands
+
+
+def pick_circle_scored(img, cands):
+    """按“表盘外观”打分选圆，而不是只看大小/靠近画面中心。
+
+    打分 = 面-圈反差（白面黑圈）+ 0.15R + 与上一帧同一个圆的加成。
+    暗光下白纸、墙角的假圆往往“面很亮但圈不黑”，反差分会把它压下去；
+    上一帧已经锁定的圆只要外观仍合格，就继续用它，避免同心圆之间来回跳。
+
+    返回 (circle, ok_face, face_mean, bezel_mean)；都不合格时 circle=None。
+    """
+    best, best_score, best_like = None, None, None
+    for c in cands:
+        if c[2] < CIRCLE_MIN_DIAL_R:
+            continue
+        ok, fm, bm = dial_likeness(img, c[0], c[1], c[2])
+        if not ok:
+            continue
+        score = (fm - bm) + 0.15 * c[2]
+        if g_last_circle is not None:
+            lx, ly, lr = g_last_circle
+            d = abs(c[0] - lx) + abs(c[1] - ly) + 2 * abs(c[2] - lr)
+            if d < lr * 0.6 + 16:
+                score += 30.0
+        if best_score is None or score > best_score:
+            best_score, best, best_like = score, c, (fm, bm)
+    if best is None:
+        return None, False, 0.0, 0.0
+    return best, True, best_like[0], best_like[1]
+
+
+def _smooth_circle(cx, cy, r):
+    """最近 CIRCLE_SMOOTH_N 帧的圆心/半径取中位数：单帧跳动不传到极坐标扫描。"""
+    g_circle_hist.append((cx, cy, r))
+    while len(g_circle_hist) > CIRCLE_SMOOTH_N:
+        g_circle_hist.pop(0)
+    xs = sorted(c[0] for c in g_circle_hist)
+    ys = sorted(c[1] for c in g_circle_hist)
+    rs = sorted(c[2] for c in g_circle_hist)
+    m = len(g_circle_hist) // 2
+    return int(xs[m]), int(ys[m]), int(rs[m])
 
 
 # ============================================================================
@@ -1914,11 +2007,14 @@ def dial_likeness(img, cx, cy, r):
         bez_sum += v
         if v < DARK_THRESH:
             bez_dark += 1
+    global g_like_detail
     face_mean = face_sum / n
     bez_mean = bez_sum / n
-    ok = (face_bright >= FACE_BRIGHT_FRAC * n and
-          bez_dark >= BEZEL_DARK_FRAC * n and
+    fb = float(face_bright) / n
+    bd = float(bez_dark) / n
+    ok = (fb >= FACE_BRIGHT_FRAC and bd >= BEZEL_DARK_FRAC and
           face_mean - bez_mean >= DIAL_CONTRAST_MIN)
+    g_like_detail = (fb, bd, face_mean, bez_mean)
     return ok, face_mean, bez_mean
 
 
@@ -2057,10 +2153,11 @@ def gauge_step(img):
     else:
         g_gauge_gray = USE_GRAYSCALE
 
-    cands = find_circle_candidates(gimg)
+    cands = find_circle_candidates_adaptive(gimg)
     g_cand_count = len(cands)
     res['cands'] = len(cands)
-    circle = pick_circle(cands)
+    # 选圆直接按“白面+黑圈”外观打分：暗光下白纸/墙角假圆面亮但圈不黑，会被压下去
+    circle, ok_face, face_mean, bez_mean = pick_circle_scored(gimg, cands)
     if circle is None:
         g_valid = False
         g_prominence = 0.0
@@ -2074,12 +2171,13 @@ def gauge_step(img):
         ncx, ncy, nr, ok_refine = refine_dial_center(gimg, cx, cy, r)
         if ok_refine:
             cx, cy, r = ncx, ncy, nr
+    # 时域中位数：暗光下单帧半径能跳 5~10px，指针角度会跟着乱摆
+    cx, cy, r = _smooth_circle(cx, cy, r)
+    ok_face2, face_mean2, bez_mean2 = dial_likeness(gimg, cx, cy, r)
     res['cx'], res['cy'], res['r'] = cx, cy, r
-    # 表盘外观校验：白面+黑表圈；不像表盘（如二维码盒子边缘的假圆）直接判无效
-    ok_face, face_mean, bez_mean = dial_likeness(gimg, cx, cy, r)
-    res['face_mean'] = face_mean
-    res['bezel_mean'] = bez_mean
-    if not ok_face:
+    res['face_mean'] = face_mean2
+    res['bezel_mean'] = bez_mean2
+    if not ok_face2:
         g_valid = False
         g_prominence = 0.0
         g_lost_count += 1
