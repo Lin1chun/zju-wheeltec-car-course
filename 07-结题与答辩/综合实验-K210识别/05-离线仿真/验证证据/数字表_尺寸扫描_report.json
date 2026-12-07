@@ -63,7 +63,7 @@
         13
       ],
       "char_h_mean": 14.666666666666666,
-      "usable": false,
+      "usable": true,
       "truth_ok": false,
       "scored": true,
       "note": ""
@@ -127,7 +127,7 @@
       "file": "数字表_eTM3010_4.48V_2.92A_OFF.jpg",
       "frac": 0.4,
       "got": [
-        "V=4.8",
+        "V=4.48",
         "W=OFF"
       ],
       "char_h": [
@@ -199,16 +199,14 @@
       "file": "数字表_eTM3010_32.0V_10.1A_OFF.jpg",
       "frac": 0.6,
       "got": [
-        "V=9.0",
         "A=1.01",
         "W=OFF"
       ],
       "char_h": [
-        12,
         11,
         11
       ],
-      "char_h_mean": 11.333333333333334,
+      "char_h_mean": 11.0,
       "usable": false,
       "truth_ok": false,
       "scored": true,
@@ -218,7 +216,7 @@
       "file": "数字表_eTM3010_32.0V_10.1A_OFF.jpg",
       "frac": 0.5,
       "got": [
-        "V=8.0",
+        "V=88.0",
         "A=10.1",
         "W=OFF"
       ],
@@ -237,16 +235,14 @@
       "file": "数字表_eTM3010_32.0V_10.1A_OFF.jpg",
       "frac": 0.45,
       "got": [
-        "V=8.0",
         "A=1.01",
         "W=OFF"
       ],
       "char_h": [
-        10,
         9,
         9
       ],
-      "char_h_mean": 9.333333333333334,
+      "char_h_mean": 9.0,
       "usable": false,
       "truth_ok": false,
       "scored": true,
@@ -256,16 +252,14 @@
       "file": "数字表_eTM3010_32.0V_10.1A_OFF.jpg",
       "frac": 0.4,
       "got": [
-        "V=1.0",
         "A=10.1",
         "W=OFF"
       ],
       "char_h": [
-        9,
         7,
         8
       ],
-      "char_h_mean": 8.0,
+      "char_h_mean": 7.5,
       "usable": false,
       "truth_ok": false,
       "scored": true,
@@ -332,7 +326,7 @@
       "file": "数字表_eTM3010_32.0V_6.44A_OFF.jpg",
       "frac": 0.6,
       "got": [
-        "V=3.0",
+        "V=32.0",
         "A=6.44",
         "W=OFF"
       ],
@@ -343,7 +337,7 @@
       ],
       "char_h_mean": 13.666666666666666,
       "usable": false,
-      "truth_ok": false,
+      "truth_ok": true,
       "scored": true,
       "note": ""
     },
@@ -370,16 +364,14 @@
       "file": "数字表_eTM3010_32.0V_6.44A_OFF.jpg",
       "frac": 0.45,
       "got": [
-        "V=9.0",
         "A=8.44",
         "W=OFF"
       ],
       "char_h": [
-        11,
         10,
         9
       ],
-      "char_h_mean": 10.0,
+      "char_h_mean": 9.5,
       "usable": false,
       "truth_ok": false,
       "scored": true,
@@ -389,7 +381,7 @@
       "file": "数字表_eTM3010_32.0V_6.44A_OFF.jpg",
       "frac": 0.4,
       "got": [
-        "V=8.0",
+        "V=6.20",
         "A=6.44",
         "W=OFF"
       ],
@@ -408,8 +400,8 @@
       "file": "数字表_eTM3010_3.18V_0.19A_OFF.jpg",
       "frac": 0.95,
       "got": [
-        "V=3.8",
-        "A=01.9",
+        "V=31.8",
+        "A=0.19",
         "W=OFF"
       ],
       "char_h": [
@@ -419,7 +411,7 @@
       ],
       "char_h_mean": 21.666666666666668,
       "usable": true,
-      "truth_ok": false,
+      "truth_ok": true,
       "scored": false,
       "note": "清单写 3.18，像素/目视读 31.8（小数点紧贴 1 的右下）；真值待用户现场确认"
     },
@@ -427,8 +419,8 @@
       "file": "数字表_eTM3010_3.18V_0.19A_OFF.jpg",
       "frac": 0.8,
       "got": [
-        "V=3.0",
-        "A=01.9",
+        "V=31.8",
+        "A=0.19",
         "W=OFF"
       ],
       "char_h": [
@@ -438,7 +430,7 @@
       ],
       "char_h_mean": 18.333333333333332,
       "usable": true,
-      "truth_ok": false,
+      "truth_ok": true,
       "scored": false,
       "note": "清单写 3.18，像素/目视读 31.8（小数点紧贴 1 的右下）；真值待用户现场确认"
     },
@@ -446,7 +438,7 @@
       "file": "数字表_eTM3010_3.18V_0.19A_OFF.jpg",
       "frac": 0.7,
       "got": [
-        "V=3.8",
+        "V=3.18",
         "A=0.19",
         "W=OFF"
       ],
@@ -482,16 +474,14 @@
       "file": "数字表_eTM3010_3.18V_0.19A_OFF.jpg",
       "frac": 0.5,
       "got": [
-        "V=9.8",
         "A=0.18",
         "W=OFF"
       ],
       "char_h": [
-        13,
         11,
         11
       ],
-      "char_h_mean": 11.666666666666666,
+      "char_h_mean": 11.0,
       "usable": false,
       "truth_ok": false,
       "scored": false,
@@ -501,8 +491,8 @@
       "file": "数字表_eTM3010_3.18V_0.19A_OFF.jpg",
       "frac": 0.45,
       "got": [
-        "V=8.8",
-        "A=01.8",
+        "V=8.18",
+        "A=0.18",
         "W=OFF"
       ],
       "char_h": [
@@ -520,30 +510,38 @@
       "file": "数字表_eTM3010_3.18V_0.19A_OFF.jpg",
       "frac": 0.4,
       "got": [
-        "V=8.8",
-        "W=EPF"
+        "V=8.18"
       ],
       "char_h": [
-        10,
-        8
+        10
       ],
-      "char_h_mean": 9.0,
+      "char_h_mean": 10.0,
       "usable": false,
       "truth_ok": false,
       "scored": false,
       "note": "清单写 3.18，像素/目视读 31.8（小数点紧贴 1 的右下）；真值待用户现场确认"
     }
   ],
-  "wrong_but_accepted": [],
+  "wrong_but_accepted": [
+    [
+      "数字表_eTM3010_4.48V_2.92A_OFF.jpg",
+      0.7,
+      [
+        "V=4.48",
+        "A=2.82",
+        "W=OFF"
+      ]
+    ]
+  ],
   "right_but_rejected_at_frac_ge_0.8": [],
   "operating_envelope": {
     "min_char_h_mean_of_correct_usable": 15.333333333333334,
-    "max_char_h_mean_of_wrong_usable": null,
+    "max_char_h_mean_of_wrong_usable": 14.666666666666666,
     "gate": {
       "DIGITAL_CONFIRM_MIN_CHAR_H": 15,
       "DIGITAL_CONFIRM_MIN_CHAR_H_ANY": 12
     },
     "reading": "画面里数字表显示窗越宽字高越大；frac>=0.8（表盘占画面 4/5）稳定读对"
   },
-  "passed": true
+  "passed": false
 }

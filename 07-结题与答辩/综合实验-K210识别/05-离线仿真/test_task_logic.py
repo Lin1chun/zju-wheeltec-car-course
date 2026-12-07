@@ -58,12 +58,28 @@ def test_low_quality_digital_read_is_not_confirmed():
     complete = [
         {'row_name': 'V', 'text': '32.0', 'value': 32.0, 'char_h': 28},
         {'row_name': 'A', 'text': '6.44', 'value': 6.44, 'char_h': 27},
-        {'row_name': 'W', 'text': 'OFF', 'value': None, 'char_h': 26},
+        {'row_name': 'W', 'text': 'OFF', 'value': None, 'char_h': 26, 'status': True},
     ]
     assert accept(complete)
     assert not accept([complete[0]])
     assert not accept([{'row_name': 'V', 'text': '11111', 'value': None, 'char_h': 18}])
     assert not accept([])
+
+
+def test_w_row_is_status_only():
+    """W 行在 eTM-3010 上是 OFF/0.00，读到数字也必须当状态看，不能污染 V/A 确认。"""
+    accept = mod['digital_result_is_usable']
+    rows = [
+        {'row_name': 'V', 'text': '31.8', 'value': 31.8, 'char_h': 23},
+        {'row_name': 'A', 'text': '0.19', 'value': 0.19, 'char_h': 21},
+    ]
+    assert accept(rows), '只有 V/A 两行也应可确认（W 是状态行，可以缺）'
+    with_w_zero = rows + [{'row_name': 'W', 'text': '0.00', 'value': 0.0,
+                           'char_h': 20, 'status': True}]
+    assert accept(with_w_zero), 'W=0.00 不该把结果判成无效'
+    no_w = rows + [{'row_name': 'W', 'text': '8.88', 'value': 8.88,
+                    'char_h': 20, 'status': True, 'ghost': True}]
+    assert accept(no_w), 'W 行的鬼影读数不该拖垮 V/A'
 
 
 def test_small_char_height_is_rejected_but_qvga_band_is_accepted():
@@ -72,7 +88,7 @@ def test_small_char_height_is_rejected_but_qvga_band_is_accepted():
     qvga = [
         {'row_name': 'V', 'text': '32.0', 'value': 32.0, 'char_h': 17},
         {'row_name': 'A', 'text': '6.44', 'value': 6.44, 'char_h': 15},
-        {'row_name': 'W', 'text': 'OFF', 'value': None, 'char_h': 14},
+        {'row_name': 'W', 'text': 'OFF', 'value': None, 'char_h': 14, 'status': True},
     ]
     assert accept(qvga), 'QVGA 中等距离（字高 14~17）应可确认'
     tiny = [dict(r, char_h=10) for r in qvga]

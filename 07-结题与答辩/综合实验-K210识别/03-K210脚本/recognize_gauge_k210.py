@@ -115,7 +115,10 @@ DIGITAL_CHAR_MIN_PIX = 0.04     # x run 最小宽度（相对字高），过滤 
 DIGITAL_CHAR_GAP_FRAC = 0.09    # （旧）字符间隙合并阈值；现用“位数先验”法
 DIGITAL_CHAR_SPLIT_RATIO = 1.35 # 组宽 > 该值*字宽 时按字宽等分（粘连字符）
 DIGITAL_ROW_TYPES = ('V', 'A', 'W')  # 行号（从上到下）-> 名称；''=该行不读
-DIGITAL_READ_ROWS = ('V', 'A', 'W')  # 要读/上报的行：老师现场指定只看某行时改这里
+DIGITAL_READ_ROWS = ('V', 'A')  # 要读/上报的读数行：老师现场指定只看某行时改这里
+# 只判状态、不当数字读的行（eTM-3010 的 W 行实际是 OFF/0.00，读到有效数字一定是误读）。
+# 它们仍会解码并打印，但不进"可确认"判据、也不参与多帧一致性的 key。
+DIGITAL_STATUS_ROWS = ('W',)
 DIGITAL_LETTER_ROWS = ('W',)    # 允许字母解码的行（W 行 OFF）
 DIGITAL_DP_POS = None           # 小数点位置：None=自动打分选位；-1=无；k>=0=第 k 位后
 DIGITAL_RED_FLOOR = 40          # 红度分数 red=R-max(G,B) 的 0 点
@@ -437,6 +440,9 @@ def digital_result_is_usable(results):
         name = row.get('row_name')
         text = str(row.get('text', '')).strip()
         char_h = row.get('char_h')
+        if row.get('status'):
+            # 状态行（W）只做展示：OFF/0.00 都正常，不参与确认
+            continue
         if name not in DIGITAL_READ_ROWS or not text:
             return False
         if name in seen:
@@ -1023,7 +1029,39 @@ def digital_row_chars(red_blobs, row):
             y0 = min(x['y'] for x in bl)
             y1 = max(x['y1'] for x in bl)
             chars.append({'x': sx0, 'x1': sx1, 'y': y0, 'y1': y1, 'blobs': bl})
+    if DIGITAL_CHAR_COUNT > 0 and len(chars) != DIGITAL_CHAR_COUNT:
+        # 定长字位兜底：eTM-3010 每行就是 3 个固定间距的字位，
+        # 粘连（31.8 的 1 和 8 贴成一个 24px 大 blob）或 1 太窄被 min_w 滤掉时，
+        # 直接按行内正文范围等分 3 格，比按间隙猜字宽稳。
+        alt = _digital_fixed_cells(row, DIGITAL_CHAR_COUNT)
+        if alt:
+            chars = alt
     return chars, char_w
+
+
+def _digital_fixed_cells(row, k):
+    """把行内红字范围等分成 k 个字位，按“与格重叠”归属 blob（跨格 blob 两边都用）。"""
+    x0 = row['x']
+    x1 = row['x1']
+    span = x1 - x0
+    if span <= k * 2:
+        return []
+    cells = []
+    step = span / float(k)
+    for kk in range(k):
+        sx0 = int(x0 + kk * step + 0.5)
+        sx1 = int(x0 + (kk + 1) * step + 0.5)
+        if sx1 <= sx0:
+            continue
+        bl = [x for x in row['blobs'] if x['x'] < sx1 and x['x1'] > sx0]
+        if not bl:
+            continue
+        y0 = min(x['y'] for x in bl)
+        y1 = max(x['y1'] for x in bl)
+        cells.append({'x': sx0, 'x1': sx1, 'y': y0, 'y1': y1, 'blobs': bl})
+    if len(cells) != k:
+        return []
+    return cells
 
 
 def _digital_char_y(ch, row_h):
@@ -1124,17 +1162,25 @@ def digital_decode_segments(img, ch, row, seg_thr):
     y0, y1 = _digital_char_y(ch, row_h)
     x0 = ch['x']
     x1 = ch['x1']
-    # 收缩到亮 blob 的实际范围（bbox 可能带光晕 padding）
-    bx0 = x1
-    bx1 = x0
+    # 收缩到本字位框内红字的实际范围（bbox 可能带光晕 padding）。
+    # 必须与字位框取交集：31.8 的 '1' 和 '8' 在 QVGA 下会粘成一个大 blob，
+    # 若直接用 blob 全宽，第二格会把两位一起当 '8' 读成 3.88。
+    lo = None
+    hi = None
     for b in ch['blobs']:
-        if b['x'] < bx0:
-            bx0 = b['x']
-        if b['x1'] > bx1:
-            bx1 = b['x1']
-    if bx1 > bx0 and (bx1 - bx0) >= 0.5 * (x1 - x0):
-        x0 = bx0
-        x1 = bx1
+        bl = b['x'] if b['x'] > x0 else x0
+        br = b['x1'] if b['x1'] < x1 else x1
+        if br <= bl:
+            continue
+        if lo is None or bl < lo:
+            lo = bl
+        if hi is None or br > hi:
+            hi = br
+    if lo is not None and hi is not None and (hi - lo) >= 3:
+        # 窄字形（'1'）只有 5~6px，若坚持用整格宽度，左右取样带会落在空白处
+        # 把 1 读成 8/7；这里直接收缩到格内红字范围。
+        x0 = lo
+        x1 = hi
     w = x1 - x0
     h = y1 - y0
     if w < 3 or h < 5:
@@ -1209,18 +1255,23 @@ def digital_decode_char(img, ch, row, seg_thr, row_name):
     y0, y1 = _digital_char_y(ch, row_h)
     x0 = ch['x']
     x1 = ch['x1']
-    # 水平归一化收缩到“亮 blob 实际范围”：字符 bbox 可能带暗光晕 padding，
-    # 直接用 bbox 宽度会让右竖段(b/c)探测点落到光晕上（PC 版同样处理）。
-    bx0 = x1
-    bx1 = x0
+    # 水平归一化收缩到“本字位框内亮 blob 的实际范围”：字符 bbox 可能带暗光晕 padding，
+    # 直接用 bbox 宽度会让右竖段(b/c)探测点落到光晕上；同时必须与字位框取交集，
+    # 否则 31.8 里粘在一起的 '1'+'8' 大 blob 会把这个格子撑成 24px，'1' 认不出来。
+    lo = None
+    hi = None
     for b in ch['blobs']:
-        if b['x'] < bx0:
-            bx0 = b['x']
-        if b['x1'] > bx1:
-            bx1 = b['x1']
-    if bx1 > bx0 and (bx1 - bx0) >= 0.5 * (x1 - x0):
-        x0 = bx0
-        x1 = bx1
+        bl = b['x'] if b['x'] > x0 else x0
+        br = b['x1'] if b['x1'] < x1 else x1
+        if br <= bl:
+            continue
+        if lo is None or bl < lo:
+            lo = bl
+        if hi is None or br > hi:
+            hi = br
+    if lo is not None and hi is not None and (hi - lo) >= 3:
+        x0 = lo
+        x1 = hi
     cw = float(x1 - x0)
     chh = float(y1 - y0)
     if cw < 2.0 or chh < 2.0:
@@ -1412,6 +1463,7 @@ def digital_choose_dp(img, red_blobs, row, chars, char_w, digits, row_name):
     pix_blob = _dp_blob_evidence(red_blobs, row, chars, char_w)
     gap = _dp_gap_evidence(chars, char_w)
     best = None
+    best_plain = None
     for idx in range(k - 1):
         text = ''
         for j in range(k):
@@ -1426,6 +1478,15 @@ def digital_choose_dp(img, red_blobs, row, chars, char_w, digits, row_name):
         score = 4.0 * pix + 1.2 * gap[idx] + (3.0 if plausible else 0.0)
         if best is None or score > best[0]:
             best = (score, idx, text, plausible)
+        # 前导零只在“0.xx”这种一位整数时合法；01.9 这类记成候选，只在逼近最优时替换
+        ip = text.split('.')[0]
+        if not (len(ip) > 1 and ip[0] == '0'):
+            if best_plain is None or score > best_plain[0]:
+                best_plain = (score, idx, text, plausible)
+    if best_plain is not None and best_plain[1] != best[1] \
+            and best_plain[0] >= best[0] - 0.8:
+        # 小数点证据接近时，优先不含非法前导零的读法（0.19 而不是 01.9）
+        best = best_plain
     idx = best[1]
     text = best[2]
     dp_after = [False] * k
@@ -1466,7 +1527,9 @@ def digital_decode_window(img, win, red_blobs, read_rows):
         if ri >= len(DIGITAL_ROW_TYPES):
             break
         row_name = DIGITAL_ROW_TYPES[ri]
-        if row_name == '' or row_name not in read_rows:
+        if row_name == '':
+            continue
+        if row_name not in read_rows and row_name not in DIGITAL_STATUS_ROWS:
             continue
         row = rows[ri]
         chars, char_w = digital_row_chars(red_blobs, row)
@@ -1513,7 +1576,8 @@ def digital_decode_window(img, win, red_blobs, read_rows):
                     'bbox': (int(row['x']), int(row['y']),
                              int(row['x1'] - row['x']), int(row['y1'] - row['y'])),
                     'char_h': row['h'], 'upscaled': 1,
-                    'row_red': row_red, 'ghost': ghost})
+                    'row_red': row_red, 'ghost': ghost,
+                    'status': row_name in DIGITAL_STATUS_ROWS})
     return out
 
 
@@ -1658,7 +1722,9 @@ def digital_update(img):
         # 保留本帧画面供调试，但不让刷新撕裂/粘连字符污染稳定历史。
         g_digital_hist = []
         return
-    key = ' '.join(g_digital_texts)
+    # 一致性只看读数行：W 行的 OFF/0.00 抖动不该把 V/A 的稳定判定拖垮
+    key = ' '.join([r['row_name'] + '=' + r['text'] for r in res
+                    if not r.get('status')])
     g_digital_hist.append(key)
     while len(g_digital_hist) > DIGITAL_STABLE_FRAMES:
         g_digital_hist.pop(0)
