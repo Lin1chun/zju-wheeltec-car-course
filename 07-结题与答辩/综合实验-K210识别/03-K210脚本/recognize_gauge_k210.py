@@ -101,6 +101,8 @@ DIGITAL_LAB_THRESH = (20, 95, 25, 127, 0, 90)
 DIGITAL_WINDOW_LAB_THRESH = (0, 32, -25, 25, -25, 25)
                                 # 黑显示窗的 LAB 阈值（L 很低、A/B 接近 0）
 DIGITAL_WINDOW_MIN_AREA = 0.004 # 显示窗最小面积 / 图像面积
+DIGITAL_WINDOW_MIN_W = 55     # 显示窗最小宽度(px)：QVGA 下合法窗宽 ≥70（实测），
+                              # 20x25 级别的假窗（表盘/贴纸）必须挡掉
 DIGITAL_WINDOW_FILL = 0.45      # 显示窗暗像素填充率下限
 DIGITAL_WINDOW_ASPECT = (0.25, 4.0)  # 显示窗 宽/高 范围
 DIGITAL_WINDOW_MAX = 2          # 最多尝试几个窗候选
@@ -263,6 +265,10 @@ DIGITAL_ONLY_AT_STATION = True        # 数字表只在 STOP_READ 扫；单独�
 # MISSION_TAG_STOP_SIZE / MISSION_ORIGIN_TAG_STOP_SIZE / DIGITAL_CONFIRM_MIN_CHAR_H。
 # 不开这个开关也能从普通行看 tag/D，但看不到字高和框宽。
 CALIB_MODE = False
+
+# 标定模式下每多少帧把当前画面存成 /flash/cal_view.jpg（0=不存）。
+# 现场摆位时用它把"摄像头到底看到什么"拍下来回看，比看串口数字直观。
+CALIB_SNAPSHOT_EVERY = 60
 
 # ---------------- 串口 ----------------
 UART_TX_PIN = 1                 # K210 UART1_TX -> C10B USART1_RX
@@ -814,10 +820,18 @@ def _probe_score(img, x0, cw, y0, ch, probes):
     return _red_score(best)
 
 
+def _digital_roi():
+    """本固件 find_blobs 不接受 roi=None（会抛 object 'NoneType' isn't a tuple
+    or list），None 必须换成全幅矩形（2026-12-07 板端实测）。"""
+    if DIGITAL_ROI:
+        return DIGITAL_ROI
+    return (0, 0, W, H)
+
+
 def digital_find_red_blobs(img):
     """find_blobs 找红色 LED 亮段（行/字符切分用）。"""
     try:
-        blobs = img.find_blobs([DIGITAL_LAB_THRESH], roi=DIGITAL_ROI,
+        blobs = img.find_blobs([DIGITAL_LAB_THRESH], roi=_digital_roi(),
                                pixels_threshold=3, area_threshold=3,
                                merge=False, margin=0)
     except Exception as e:
@@ -837,7 +851,7 @@ def digital_find_red_blobs(img):
 def digital_find_windows(img, red_blobs):
     """找黑色显示窗（暗 LAB 大块 + 窗内有红 LED）。"""
     try:
-        blobs = img.find_blobs([DIGITAL_WINDOW_LAB_THRESH], roi=DIGITAL_ROI,
+        blobs = img.find_blobs([DIGITAL_WINDOW_LAB_THRESH], roi=_digital_roi(),
                                pixels_threshold=200, area_threshold=200,
                                merge=False, margin=0)
     except Exception as e:
@@ -848,6 +862,8 @@ def digital_find_windows(img, red_blobs):
     for b in blobs:
         x, y, w, h = b.rect()
         if w <= 3 or h <= 3:
+            continue
+        if w < DIGITAL_WINDOW_MIN_W:
             continue
         if w * h < DIGITAL_WINDOW_MIN_AREA * img_area:
             continue
@@ -2253,7 +2269,16 @@ def draw_needle_profile(img, cx, cy, r):
 
 
 def _draw_core(img, gauge_res, tag_list, line_info, fps):
-    """真正往图像上画叠加（灰度图用彩色 tuple，固件会自动转成灰度值）。"""
+    """真正往图像上画叠加（灰度图用彩色 tuple，固件会自动转成灰度值）。
+
+    所有坐标先 int()：find_circles / corners 回来的是 float，
+    RGB565 直绘时固件不做隐式转换，会抛 "can't convert float to int" 导致整帧不叠加
+    （2026-12-07 板端实测）。
+    """
+    if gauge_res['r'] > 0:
+        gauge_res['cx'] = int(gauge_res['cx'])
+        gauge_res['cy'] = int(gauge_res['cy'])
+        gauge_res['r'] = int(gauge_res['r'])
     # ---- 调参辅助：暗比例-角度曲线 ----
     if DEBUG_DRAW_PROFILE and gauge_res['r'] > 0:
         draw_needle_profile(img, gauge_res['cx'], gauge_res['cy'], gauge_res['r'])
@@ -2275,7 +2300,7 @@ def _draw_core(img, gauge_res, tag_list, line_info, fps):
     # ---- 巡线 blob（SEARCH 时） ----
     if line_info[2] > 0:
         lx, ly, lsize = line_info
-        img.draw_cross(lx, ly, color=(0, 0, 0), size=5, thickness=1)
+        img.draw_cross(int(lx), int(ly), color=(0, 0, 0), size=5, thickness=1)
 
     # ---- AprilTag 框（四角连线 + ID） ----
     n = 0
@@ -2283,15 +2308,15 @@ def _draw_core(img, gauge_res, tag_list, line_info, fps):
         if n >= TAG_MAX_SHOW:
             break
         tid = item[0]
-        tx = item[1]
-        ty = item[2]
+        tx = int(item[1])
+        ty = int(item[2])
         corners = item[3]
         if corners is not None and len(corners) >= 4:
             for i in range(4):
-                x1 = corners[i][0]
-                y1 = corners[i][1]
-                x2 = corners[(i + 1) % 4][0]
-                y2 = corners[(i + 1) % 4][1]
+                x1 = int(corners[i][0])
+                y1 = int(corners[i][1])
+                x2 = int(corners[(i + 1) % 4][0])
+                y2 = int(corners[(i + 1) % 4][1])
                 img.draw_line(x1, y1, x2, y2, color=(255, 0, 255), thickness=2)
         img.draw_cross(tx, ty, color=(255, 0, 255), size=10, thickness=1)
         img.draw_string(tx + 12, ty - 8, 'TAG %d' % tid, color=(255, 0, 255), scale=1)
@@ -2430,6 +2455,11 @@ def step_frame(img):
     tag_fresh = False
     at_station = (g_mission_state == MISSION_STOP_READ)
     want_gauge = GAUGE_ENABLE and (at_station or not MISSION_GAUGE_ONLY_AT_STATION)
+    if CALIB_MODE:
+        # 标定模式：取"停车读表"的语义读指针表/数字表，但不推进任务状态机
+        # （不锁车、不掉头、不读表超时），摆好位就能连续刷 [CAL]。
+        at_station = True
+        want_gauge = GAUGE_ENABLE
 
     # ① 指针表 + 巡线（try/except 包住：任何一帧出错都不能打断主循环/串口）
     try:
@@ -2446,7 +2476,8 @@ def step_frame(img):
     # 单次 350~570 ms（320x120 约 190 ms、160x64 约 75 ms，基本按像素数线性），
     # 它是整帧耗时的大头。所以只在“要找站/回原点”的状态里扫：
     # 到站读表（STOP_READ）、掉头、DONE 期间扫 tag 纯属浪费，直接跳过。
-    tag_wanted = TAG_ENABLE and (g_mission_state in
+    tag_wanted = TAG_ENABLE and (CALIB_MODE or
+                                 g_mission_state in
                                  (MISSION_SEARCH, MISSION_RESUME, MISSION_RETURN))
     try:
         if tag_wanted and (g_frame_count % TAG_SCAN_EVERY == 0):
@@ -2472,8 +2503,10 @@ def step_frame(img):
         print('digital error:', e)
 
     # ④ 场景2状态机：tag 到站停车读表，读完恢复巡线，最后掉头回程。
+    #    标定模式下冻结状态，避免摆位时把车带进掉头/回程动作。
     try:
-        mission_update(g_tag_list, tag_fresh)
+        if not CALIB_MODE:
+            mission_update(g_tag_list, tag_fresh)
     except Exception as e:
         print('mission error:', e)
 
@@ -2606,6 +2639,15 @@ def main():
             lcd.display(disp)
         except Exception as e:
             print('draw error:', e)
+
+        # 标定模式：定期存一张原图，方便回看摄像头实际取景
+        if CALIB_MODE and CALIB_SNAPSHOT_EVERY > 0 and \
+                (g_frame_count % CALIB_SNAPSHOT_EVERY == 0):
+            try:
+                img.save('/flash/cal_view.jpg', quality=85)
+                print('[CAL] 已存 /flash/cal_view.jpg frame=%d' % g_frame_count)
+            except Exception as e:
+                print('snapshot save error:', e)
 
         # 打印同步（每 PRINT_EVERY 帧）
         # fps 用两次打印之间的实测平均：单帧 fps 会被 tag 扫描帧拉成 2fps、
