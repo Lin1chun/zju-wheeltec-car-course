@@ -1,15 +1,12 @@
-# Keil build outputs
+# ---- Keil 构建产物（firmware/c10b、firmware/c50c）----
 OBJ/
+Listings/
 MDK-ARM/C10B/
 *.o
 *.d
 *.axf
 *.hex
 *.bin
-# 例外：期末发布固件随仓库备份（小文件，免 Keil 也能烧）
-!05-第三版-K210视觉/预编译固件-*/
-!05-第三版-K210视觉/预编译固件-*/*.hex
-!05-第三版-K210视觉/预编译固件-*/*.bin
 *.map
 *.lnp
 *.dep
@@ -20,7 +17,12 @@ MDK-ARM/C10B/
 *.build_log.htm
 *.sct
 
-# Keil user/session files
+# 例外：随仓库备份的期末发布固件（免 Keil 也能烧）
+!firmware/prebuilt-hex/
+!firmware/prebuilt-hex/*.hex
+!firmware/prebuilt-hex/*.bin
+
+# Keil 用户/会话文件
 *.uvguix.*
 *.uvoptx
 *.uvguix
@@ -30,12 +32,12 @@ EventRecorderStub.scvd
 DebugConfig/
 .vscode/
 
-# OS / editor
+# OS / 编辑器
 Thumbs.db
 desktop.ini
 .DS_Store
 
-# Local tools / installers / archives / media (never commit)
+# 安装包 / 压缩包 / 媒体（不入库）
 *.rar
 *.7z
 *.zip
@@ -49,29 +51,29 @@ keil5安装包/
 keil mdk*/
 *安装包*
 
-# Local scratch
+# 临时文件 / 日志
 *.bak
 *.tmp
 *.log
 
-# Local FTP credentials (never commit)
-docs/reference/ftp.local.*
+# 凭据
 *credentials*
+docs/reference/ftp.local.*
 
-# WorkBuddy / local-only dirs
-.workbuddy/
+# 本机工具链 / 镜像 / 模型（约 930MB，仅磁盘）
 local/
-references/k210/vendor-examples/
 
-# Vendor bulk: K210 course package lives on disk only
-05-第三版-K210视觉/K210课程资料包/
+# K210 厂商大资料包（已移到仓库外归档）
+**/K210课程资料包/
 
-# K210 识别任务（2026-11-30）：离线仿真产物 / 临时调试
-07-结题与答辩/综合实验-K210识别/.proto_libs/
-07-结题与答辩/综合实验-K210识别/05-离线仿真/输出/
-07-结题与答辩/综合实验-K210识别/02-原型验证/_scratch_*/
-07-结题与答辩/综合实验-K210识别/02-原型验证/__pycache__/
-07-结题与答辩/综合实验-K210识别/02-原型验证/输出/_scratch_*
-07-结题与答辩/综合实验-K210识别/示例图片/_*.png
+# Python 缓存
 __pycache__/
 *.pyc
+
+# 期末任务：离线仿真 / PC 原型的生成物与临时调试
+mission/device-inspection/.proto_libs/
+mission/device-inspection/sim/输出/
+mission/device-inspection/prototype/输出/
+mission/device-inspection/prototype/_scratch_*/
+mission/device-inspection/prototype/__pycache__/
+mission/device-inspection/photos/_*.png
