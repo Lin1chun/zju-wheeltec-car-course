@@ -11,7 +11,8 @@ recognize_gauge_k210.py —— 压力表读数 + AprilTag 识别（K210 / CanMV(
      暗比例最高的方向就是指针；用“暗比例峰值 - 均值”的突出度判断可信度；
   4. 角度 -> 示值：value = ((θ-225)%360)/450  MPa（本表 0~0.6 MPa，0 在 225°、
      满量程在 135°，顺时针跨 270°；屏幕角度 θ=atan2(dx,-dy)，12 点为 0°）；
-  5. 状态机：SEARCH（发 start=0 巡线）→ 连续 STABLE_FRAMES 帧有效且读数稳定、
+  5. 状态机：SEARCH（发 start=0 巡线）→ 最近 STABLE_WINDOW_MS 内至少
+     STABLE_MIN_SAMPLES 个有效读数且极差 <= STABLE_TOL、
      表盘半径 R >= R_MIN_LOCK 时 LOCK（发 start=1 让 C50C 停车保持）→
      连续 LOST_FRAMES 帧丢失退回 SEARCH（重新发 0 巡线）。
 
@@ -162,6 +163,8 @@ CIRCLE_Y_STRIDE = 1             # 纵向步长
 CIRCLE_THRESHOLD_LADDER = (1400, 1000, 700)  # 暗光下逐级降投票阈值重扫（只在没有合格表盘圆时）
 CIRCLE_MIN_DIAL_R = 30          # 参与“表盘”判定的最小半径：再小就是表盘内圈/刻度圈，不是表
 CIRCLE_SMOOTH_N = 3             # 表盘圆心/半径取最近 N 帧中位数，压住暗光下的边框跳动
+GAUGE_TRACK = True              # 找到过的圆下一帧先做廉价复核，通过就跳过 Hough（省 ~0.4s/帧）
+TRACK_MISS_MAX = 2              # 复核连续失败几帧后放弃追踪、重新找圆
 CIRCLE_THRESHOLD = 2000         # 边缘/投票阈值（OpenMV 默认 2000；光照差可降到
                                 # 1500~1800，虚警多则升到 2500~3000）
 CIRCLE_X_MARGIN = 10            # 同心候选合并的 x 容差（px）
@@ -231,7 +234,8 @@ VALUE_MAX_VALID = 0.65          # （略超过量程也接受，防止满量程�
 #       """返回 (zero_deg, tick_angles) 或 None；实现按上面 4 步。"""
 
 # ---------------- 状态机 ----------------
-STABLE_FRAMES = 5               # 连续多少帧有效且稳定才 LOCK
+STABLE_WINDOW_MS = 800          # 锁定判据看“最近 800ms 的读数”，不是固定帧数
+STABLE_MIN_SAMPLES = 3          # 时间窗内至少要有这么多有效读数才允许锁定               # 连续多少帧有效且稳定才 LOCK
 STABLE_TOL = 0.02               # 稳定判据：5 帧读数极差 <= 0.02 MPa（≈9°）
 LOST_FRAMES = 5                 # LOCK 后连续丢失多少帧退回 SEARCH
 
@@ -327,7 +331,7 @@ g_clock = None
 g_print_t0 = 0           # 上次打印的时刻（算平均 fps 用）
 
 g_state = STATE_SEARCH
-g_value_hist = []        # 最近若干个有效读数（MPa，有符号）
+g_value_hist = []            # 每项 (t_ms, value)，只保留最近 STABLE_WINDOW_MS
 g_lock_value = 0.0       # LOCK 时显示/上报的读数
 g_lost_count = 0         # 连续无效帧计数
 g_last_circle = None     # 上一次有效读数用的表盘圆 (cx, cy, r)，用于优先选同一个圆
@@ -335,6 +339,8 @@ g_circle_hist = []       # 最近几帧接受的表盘圆，用于中位数平�
 g_like_detail = (0.0, 0.0, 0.0, 0.0)  # 上次数表盘外观的分项：(亮面比例, 暗圈比例, 面均值, 圈均值)
 
 g_cand_count = 0         # 本帧候选圆数量（LCD 调试用）
+g_track_circle = None    # 追踪中的圆 (cx, cy, r)：命中即跳过 find_circles
+g_track_miss = 0         # 追踪复核连续失败帧数
 g_prominence = 0.0       # 本帧指针突出度
 g_valid = False          # 本帧压力表读数是否有效
 
@@ -769,6 +775,63 @@ def _any_dial_like(img, cands):
             return True
     return False
 
+
+def find_dial_by_bezel(img):
+    """直接检测黑色表圈（暗色圆环）来定位表盘。
+
+    原理：压力表的外缘是黑色圆环，白色表盘在内部。
+    用 find_blobs 找亮色区域（白色表盘），筛选圆形度高的 blob，
+    用质心作为圆心，等效半径作为半径。
+
+    返回 (cx, cy, r) 或 None。
+    """
+    try:
+        # 找亮色 blob（白色表盘）
+        blobs = img.find_blobs([(FACE_BRIGHT_MIN, 255)],
+                              pixels_threshold=200,
+                              area_threshold=200,
+                              merge=False)
+    except Exception:
+        return None
+
+    best = None
+    best_score = 0
+
+    for b in blobs:
+        x, y, w, h = b.x(), b.y(), b.w(), b.h()
+        pixels = b.pixels()
+        if w < 30 or h < 30:
+            continue
+        # 排除覆盖整个画面的 blob
+        if w > W * 0.95 or h > H * 0.95:
+            continue
+        # 等效半径
+        r_eq = int(math.sqrt(pixels / math.pi))
+        if r_eq < CIRCLE_MIN_DIAL_R:
+            continue
+        # 圆形度：面积 / 外接矩形面积（圆约为 π/4 ≈ 0.785）
+        circularity = float(pixels) / (w * h)
+        if circularity < 0.5:  # 白色表盘应该是比较圆的
+            continue
+        # 中心
+        cx, cy = x + w // 2, y + h // 2
+        if cx < 0 or cx >= W or cy < 0 or cy >= H:
+            continue
+        # 验证：中心应该是亮的
+        center_v = img.get_pixel(cx, cy)
+        if center_v is None:
+            continue
+        if not g_gauge_gray:
+            center_v = (center_v[0] + center_v[1] + center_v[2]) // 3
+        if center_v < FACE_BRIGHT_MIN:
+            continue
+        # 打分：圆形度 * 半径
+        score = circularity * r_eq
+        if score > best_score:
+            best_score = score
+            best = (cx, cy, r_eq)
+
+    return best
 
 def find_circle_candidates_adaptive(img):
     """当前阈值找不到“像表盘的圆”时，逐级降阈值重扫（暗光兜底）。
@@ -1967,40 +2030,14 @@ def refine_dial_center(img, cx, cy, r):
     return cx + dx, cy + dy, R, True
 
 
-def dial_likeness(img, cx, cy, r):
-    """表盘外观校验：白面 + 黑表圈，返回 (ok, face_mean, bezel_mean)。
-
-    在 r≈0.45R 的“面环”和 r≈1.0R 的“圈环”各采 16 个点：
-      - 面环应大部分是亮的（白表盘），数字/指针/刻度只占少数角度；
-      - 圈环应明显偏暗（黑色表圈），且面-圈平均亮度差足够大。
-    这一步很便宜（32 次 get_pixel），用来防止把二维码盒子/纸箱边缘的
-    “近似圆”当成表盘（否则会误 LOCK 停车）。
-    """
-    n = 16
-    face_sum = 0.0
-    face_bright = 0
-    bez_sum = 0.0
-    bez_vals = []
+def _ring_stats(img, cx, cy, r, frac, n=16):
+    """在半径 frac*R 的环上采 n 点，返回 (亮度列表, 均值)。"""
+    vals = []
+    total = 0
     for k in range(n):
         a = 2.0 * math.pi * k / n
-        s = math.sin(a)
-        c = math.cos(a)
-        # 面环 r=0.45R
-        x = int(cx + 0.45 * r * s + 0.5)
-        y = int(cy - 0.45 * r * c + 0.5)
-        v = 255
-        if x >= 0 and y >= 0 and x < W and y < H:
-            v = img.get_pixel(x, y)
-            if v is None:
-                v = 255
-            elif not g_gauge_gray:
-                v = (v[0] + v[1] + v[2]) // 3
-        face_sum += v
-        if v >= FACE_BRIGHT_MIN:
-            face_bright += 1
-        # 圈环 r=1.0R
-        x = int(cx + r * s + 0.5)
-        y = int(cy - r * c + 0.5)
+        x = int(cx + frac * r * math.sin(a) + 0.5)
+        y = int(cy - frac * r * math.cos(a) + 0.5)
         v = 255
         if 0 <= x < W and 0 <= y < H:
             v = img.get_pixel(x, y)
@@ -2008,26 +2045,54 @@ def dial_likeness(img, cx, cy, r):
                 v = 255
             elif not g_gauge_gray:
                 v = (v[0] + v[1] + v[2]) // 3
-        bez_sum += v
-        bez_vals.append(v)
+        vals.append(v)
+        total += v
+    return vals, total / float(n)
+
+
+def dial_likeness(img, cx, cy, r):
+    """表盘外观校验：白面 + 黑表圈，返回 (ok, face_mean, bezel_mean)。
+
+    面环固定取 0.45R（一定是白表盘内部）。圈环不固定死 1.0R：
+    Hough 给出的 R 有时是白面半径、有时是外圈半径，1.0R 可能落在灰金属圈上。
+    先看 1.0R，不够黑再依次看 1.2R / 1.4R / 1.55R，取最黑的那圈，
+    只要任意一圈够黑且与白面对比明显，就认为这是表盘。
+    """
     global g_like_detail
-    face_mean = face_sum / n
-    bez_mean = bez_sum / n
-    # 暗光下自动曝光会把整体亮度往下压，用“比白面暗 28%”做相对判据，
-    # 比固定 90 更抗曝光浮动；黑白分明的表盘在两种光照下都过。
-    dark_thr = face_mean * 0.72
-    if dark_thr < DARK_THRESH:
-        dark_thr = DARK_THRESH
-    bez_dark = 0
-    for v in bez_vals:
-        if v < dark_thr:
-            bez_dark += 1
-    fb = float(face_bright) / n
-    bd = float(bez_dark) / n
-    ok = (fb >= FACE_BRIGHT_FRAC and bd >= BEZEL_DARK_FRAC and
-          face_mean - bez_mean >= DIAL_CONTRAST_MIN)
-    g_like_detail = (fb, bd, face_mean, bez_mean)
-    return ok, face_mean, bez_mean
+    face_vals, face_mean = _ring_stats(img, cx, cy, r, 0.45)
+    face_bright = 0
+    for v in face_vals:
+        if v >= FACE_BRIGHT_MIN:
+            face_bright += 1
+    fb = float(face_bright) / 16.0
+
+    best_frac = 1.0
+    best_vals, best_mean = _ring_stats(img, cx, cy, r, 1.0)
+    best_dark = _dark_frac(best_vals, face_mean)
+    if best_dark < BEZEL_DARK_FRAC:
+        for frac in (1.2, 1.4, 1.55):
+            vals, mean = _ring_stats(img, cx, cy, r, frac)
+            d = _dark_frac(vals, face_mean)
+            if d > best_dark:
+                best_frac, best_vals, best_mean, best_dark = frac, vals, mean, d
+            if best_dark >= BEZEL_DARK_FRAC:
+                break
+    ok = (fb >= FACE_BRIGHT_FRAC and best_dark >= BEZEL_DARK_FRAC and
+          face_mean - best_mean >= DIAL_CONTRAST_MIN)
+    g_like_detail = (fb, best_dark, face_mean, best_mean)
+    return ok, face_mean, best_mean
+
+
+def _dark_frac(vals, face_mean):
+    """暗光下自动曝光会把整体亮度往下压，用“比白面暗 28%”做相对判据。"""
+    thr = face_mean * 0.72
+    if thr < DARK_THRESH:
+        thr = DARK_THRESH
+    n = 0
+    for v in vals:
+        if v < thr:
+            n += 1
+    return float(n) / len(vals)
 
 
 def _dark_frac_at(img, cx, cy, r, s, c):
@@ -2053,6 +2118,18 @@ def _dark_frac_at(img, cx, cy, r, s, c):
     return float(dark) / NEEDLE_NR
 
 
+def _in_scale_arc(deg):
+    """只认刻度弧上的角度：0 MPa 在 CAL_ZERO_DEG，满量程顺时针扫 CAL_SPAN_DEG。
+
+    表盘下方（刻度弧以外）常印着厂标、型号和指针对重块，它们的暗度很高，
+    不限角度的话“最暗方向”经常落到 190° 附近，读出来就是 0.7 MPa 的假值。
+    """
+    lo = CAL_ZERO_DEG - 8.0
+    hi = CAL_ZERO_DEG + CAL_SPAN_DEG + 8.0
+    d = (deg - lo) % 360.0
+    return d <= (hi - lo)
+
+
 def needle_scan(img, cx, cy, r):
     """极坐标扫描指针。返回 (ok, deg, peak_frac, prominence)。
 
@@ -2064,13 +2141,21 @@ def needle_scan(img, cx, cy, r):
     total = 0.0
     best_k = 0
     best_f = -1.0
+    n_valid = 0
     for k in range(NEEDLE_COARSE_N):
+        deg_k = k * 360.0 / NEEDLE_COARSE_N
+        if not _in_scale_arc(deg_k):
+            FRAC_BUF[k] = 0.0
+            continue
         f = _dark_frac_at(img, cx, cy, r, SIN_TAB[k], COS_TAB[k])
         FRAC_BUF[k] = f
         total += f
+        n_valid += 1
         if f > best_f:
             best_f, best_k = f, k
-    mean_f = total / NEEDLE_COARSE_N
+    if n_valid <= 0:
+        return (False, 0.0, 0.0, 0.0)
+    mean_f = total / n_valid
     prominence = best_f - mean_f
     if best_f < NEEDLE_VALID_FRAC or prominence < PROMINENCE_MIN:
         return (False, best_k * 360.0 / NEEDLE_COARSE_N, best_f, prominence)
@@ -2125,6 +2210,65 @@ def _disable_gray_copy():
     GAUGE_GRAY_COPY = False
 
 
+def _gauge_eval(img, cx, cy, r, res):
+    """已定圆心：验外观 -> 扫指针 -> 更新状态机。两条路（找圆 / 追踪）共用。"""
+    global g_valid, g_prominence, g_lost_count, g_state, g_value_hist, g_lock_value
+    global g_last_circle, g_track_circle, g_track_miss
+    ok_face2, face_mean2, bez_mean2 = dial_likeness(img, cx, cy, r)
+    res['face_mean'] = face_mean2
+    res['bezel_mean'] = bez_mean2
+    if not ok_face2:
+        g_valid = False
+        g_prominence = 0.0
+        g_lost_count += 1
+        _state_after_invalid()
+        return res
+    ok, deg, peak, prom = needle_scan(img, cx, cy, r)
+    g_prominence = prom
+    res['deg'] = deg
+    res['peak'] = peak
+    res['prom'] = prom
+    if (not ok):
+        g_valid = False
+        g_lost_count += 1
+        _state_after_invalid()
+        return res
+
+    value = angle_to_value(deg)
+    if value < VALUE_MIN_VALID or value > VALUE_MAX_VALID:
+        g_valid = False
+        g_lost_count += 1
+        _state_after_invalid()
+        return res
+
+    # 有效帧：刷新历史与状态机
+    g_track_circle = (cx, cy, r)
+    g_track_miss = 0
+    g_valid = True
+    res['ok'] = True
+    res['value'] = value
+    g_lost_count = 0
+    g_last_circle = (cx, cy, r)
+    now = time.ticks_ms()
+    g_value_hist.append((now, value))
+    while g_value_hist and time.ticks_diff(now, g_value_hist[0][0]) > STABLE_WINDOW_MS:
+        g_value_hist.pop(0)
+    vals = [v for (_, v) in g_value_hist]
+    med = median_of(vals)
+    res['value_clip'] = _clamp_value(med)
+
+    if g_state == STATE_SEARCH:
+        if (len(vals) >= STABLE_MIN_SAMPLES and r >= _r_min_lock()
+                and (max(vals) - min(vals)) <= STABLE_TOL):
+            g_state = STATE_LOCK
+            g_lock_value = med
+            print('[LOCK] P=%.3f MPa  R=%d  needle=%.1f  n=%d'
+                  % (_clamp_value(med), r, deg, len(vals)))
+    else:
+        g_lock_value = med
+    return res
+
+
 def gauge_step(img):
     """一帧压力表处理：找圆 -> 选圆 -> 扫指针 -> 更新状态机。
 
@@ -2132,11 +2276,11 @@ def gauge_step(img):
     """
     global g_state, g_value_hist, g_lock_value, g_lost_count
     global g_last_circle, g_cand_count, g_prominence, g_valid
-    global g_gauge_gray
+    global g_gauge_gray, g_track_circle, g_track_miss
 
     res = {'ok': False, 'cx': 0, 'cy': 0, 'r': 0, 'deg': 0.0,
            'peak': 0.0, 'prom': 0.0, 'value': 0.0, 'value_clip': 0.0,
-           'cands': 0}
+           'cands': 0, 'track': 0, 'bezel': 0}
     if not GAUGE_ENABLE:
         return res
 
@@ -2165,19 +2309,41 @@ def gauge_step(img):
     else:
         g_gauge_gray = USE_GRAYSCALE
 
-    cands = find_circle_candidates_adaptive(gimg)
-    g_cand_count = len(cands)
-    res['cands'] = len(cands)
-    # 选圆直接按“白面+黑圈”外观打分：暗光下白纸/墙角假圆面亮但圈不黑，会被压下去
-    circle, ok_face, face_mean, bez_mean = pick_circle_scored(gimg, cands)
-    if circle is None:
-        g_valid = False
-        g_prominence = 0.0
-        g_lost_count += 1
-        _state_after_invalid()
-        return res
+    # 追踪快路：上一帧确认过的圆先做一次廉价外观复核，通过就完全跳过 Hough 找圆
+    if GAUGE_TRACK and g_track_circle is not None:
+        tcx, tcy, tr = g_track_circle
+        if dial_likeness(gimg, tcx, tcy, tr)[0]:
+            # 追踪帧固定圆心：精修每帧会给几像素修正，指针角度跟着漂，
+            # 偶尔整帧判无效，丢够 LOST_FRAMES 就退回 SEARCH。
+            # 圆心只在“重新找圆”时更新；追踪失败 2 帧后会自动回去找圆。
+            res['track'] = 1
+            res['cx'], res['cy'], res['r'] = tcx, tcy, tr
+            return _gauge_eval(gimg, tcx, tcy, tr, res)
+        g_track_miss += 1
+        if g_track_miss >= TRACK_MISS_MAX:
+            g_track_circle = None
 
-    cx, cy, r = circle
+    # 优先用黑色表圈直接定位（比 Hough 稳定）
+    bezel_circle = find_dial_by_bezel(gimg)
+    if bezel_circle is not None:
+        cx, cy, r = bezel_circle
+        res['cands'] = 1
+        res['bezel'] = 1
+    else:
+        # 回退到 Hough 找圆
+        cands = find_circle_candidates_adaptive(gimg)
+        g_cand_count = len(cands)
+        res['cands'] = len(cands)
+        res['bezel'] = 0
+        # 选圆直接按“白面+黑圈”外观打分：暗光下白纸/墙角假圆面亮但圈不黑，会被压下去
+        circle, ok_face, face_mean, bez_mean = pick_circle_scored(gimg, cands)
+        if circle is None:
+            g_valid = False
+            g_prominence = 0.0
+            g_lost_count += 1
+            _state_after_invalid()
+            return res
+        cx, cy, r = circle
     # 圆心精修：find_circles 的圆心可能有几像素偏差，极坐标扫描对圆心很敏感
     if REFINE_ENABLE:
         ncx, ncy, nr, ok_refine = refine_dial_center(gimg, cx, cy, r)
@@ -2185,57 +2351,8 @@ def gauge_step(img):
             cx, cy, r = ncx, ncy, nr
     # 时域中位数：暗光下单帧半径能跳 5~10px，指针角度会跟着乱摆
     cx, cy, r = _smooth_circle(cx, cy, r)
-    ok_face2, face_mean2, bez_mean2 = dial_likeness(gimg, cx, cy, r)
     res['cx'], res['cy'], res['r'] = cx, cy, r
-    res['face_mean'] = face_mean2
-    res['bezel_mean'] = bez_mean2
-    if not ok_face2:
-        g_valid = False
-        g_prominence = 0.0
-        g_lost_count += 1
-        _state_after_invalid()
-        return res
-    ok, deg, peak, prom = needle_scan(gimg, cx, cy, r)
-    g_prominence = prom
-    res['deg'] = deg
-    res['peak'] = peak
-    res['prom'] = prom
-    if (not ok):
-        g_valid = False
-        g_lost_count += 1
-        _state_after_invalid()
-        return res
-
-    value = angle_to_value(deg)
-    if value < VALUE_MIN_VALID or value > VALUE_MAX_VALID:
-        g_valid = False
-        g_lost_count += 1
-        _state_after_invalid()
-        return res
-
-    # 有效帧：刷新历史与状态机
-    g_valid = True
-    res['ok'] = True
-    res['value'] = value
-    g_lost_count = 0
-    g_last_circle = (cx, cy, r)
-    g_value_hist.append(value)
-    while len(g_value_hist) > STABLE_FRAMES:
-        g_value_hist.pop(0)
-    med = median_of(g_value_hist)
-    res['value_clip'] = _clamp_value(med)
-
-    if g_state == STATE_SEARCH:
-        if (len(g_value_hist) >= STABLE_FRAMES and r >= _r_min_lock()
-                and (max(g_value_hist) - min(g_value_hist)) <= STABLE_TOL):
-            g_state = STATE_LOCK
-            g_lock_value = med
-            print('[LOCK] P=%.3f MPa  R=%d  needle=%.1f  n=%d'
-                  % (_clamp_value(med), r, deg, len(g_value_hist)))
-    else:
-        g_lock_value = med
-    return res
-
+    return _gauge_eval(gimg, cx, cy, r, res)
 
 def _r_min_lock():
     mn = W if W < H else H
