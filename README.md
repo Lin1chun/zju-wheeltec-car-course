@@ -37,6 +37,7 @@
 | [`firmware/wiring-and-lab-notes.md`](firmware/wiring-and-lab-notes.md) | K210↔C10B 接线与串口说明 |
 | [`recovery/`](recovery/) | 换板恢复清单、电压安全闸与事故记录 |
 | [`docs/serial-protocol.md`](docs/serial-protocol.md) | C10B↔C50C 串口帧协议 |
+| [`docs/k210-development.md`](docs/k210-development.md) | K210/CanMV 开发规范：内存、视觉 API、串口定时器、烧录部署、故障速查与官方链接 |
 | `local/k210/` | 本机 K210 IDE/镜像/模型（`.gitignore` 排除） |
 
 ## 常用命令

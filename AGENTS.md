@@ -39,6 +39,8 @@
 
 ## 4. 串口与 K210 已知坑（均实测，勿重复排查）
 
+> 完整 K210/CanMV 开发规范、官方资料、内存/烧录/故障速查见 `docs/k210-development.md`；本节只列最高频红线。
+
 - K210→C10B 为 **14 字节定长帧**：帧头 `0xCC`、帧尾 `0xDD`、BCC 校验。C10B 用滑动窗口找帧、
   不保留跨次解析状态、无条件重新 arm DMA，并实现 `HAL_UART_ErrorCallback` 从 ORE 恢复。
 - `firmware/baseline-k210/linefollow_k210-串口注释版.py` 是 **13 字节**旧帧（无 `start`），与现 C10B 不配套，勿烧。
